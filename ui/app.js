@@ -8447,7 +8447,7 @@
       W3E.cat = 'all'; W3E.sub = 'all'; w3eRemember();
     }
     W3E.typed = false;
-    const inCat = x => W3E.cat === 'all' || w3eIn(x, W3E.cat);
+    const inCat = x => (W3E.cat === 'all' || w3eIn(x, W3E.cat)) && (!W3E.by || (W3E.by === 'npc') === !!x.npc);   // by: the v10 page's own or other characters' clothes
     const subs = W3E.cat === 'all' || W3E.cat === 'npc' ? [] : [...new Set(all.filter(inCat).map(x => x.sub))]
       .sort((a, b) => (a === 'more') - (b === 'more') || (W3E_SUB_NAME[a] || '').localeCompare(W3E_SUB_NAME[b] || ''));
     if (W3E.sub !== 'all' && !subs.includes(W3E.sub)) W3E.sub = 'all';
@@ -32956,7 +32956,8 @@
         // consumables picks {who: {id: 'max' | count}} and the inventory rows Missing ammo's picks add, for the v10 Consumables page
         // the Garage's plate and upgrade edits {key: text} and {key: [ids]}, for the v10 Customize page
         garage: d?.garage ? {plates: Object.fromEntries(Object.values(d.garage.plates || {}).map(x => [x.key, x.to])), upgrades: d.garage.upgrades || {},
-          mods: d.garage.mods || {}, finish: d.garage.finish || {}} : {}, garageExp: s ? gaExpOn(s.file) : false,
+          mods: d.garage.mods || {}, finish: d.garage.finish || {}, drives: d.garage.drives || {}, condition: d.garage.condition || {}} : {},
+        house: d?.restoreSafehouse ? {homes: d.restoreSafehouse.homes || []} : null, garageExp: s ? gaExpOn(s.file) : false,
         cons: d ? ccEdit(d.consumables) : {}, ammoRows: s ? {lucia: missingAmmoRows(s.file, 'lucia'), jason: missingAmmoRows(s.file, 'jason')} : {}}, location.origin);
     } catch { /* the v10 page is gone */ }
   }
@@ -33001,7 +33002,7 @@
     // the draft's own sections (and the garage's) stay, only what they hold goes
     const walk = (o, path) => {
       const keys = Array.isArray(o) ? [...o.keys()].reverse() : Object.keys(o);
-      const section = k => (!path.length || path.length === 1 && path[0] === 'garage') && o[k] && typeof o[k] === 'object';
+      const section = k => (!path.length && k !== 'restoreSafehouse' || path.length === 1 && path[0] === 'garage') && o[k] && typeof o[k] === 'object';
       return keys.filter(section).some(k => walk(o[k], [...path, k])) || pick(o, keys.filter(k => !section(k)), path);
     };
     const done = walk(S.drafts[file], []);
@@ -35411,6 +35412,12 @@
       asked.add(file);
       api('/api/slot?file=' + encodeURIComponent(file)).then(r => { S.detail[file] ||= r; renderPending(); }).catch(() => asked.delete(file));
     };
+    const embedGarage = async file => {
+      if (S.garage[file]) return;
+      try { S.garage[file] = await api('/api/garage?file=' + encodeURIComponent(file)); } catch (e) { S.garage[file] = {failed: e.code || 'request_failed'}; }
+      if (!S.garage[file].failed && !S.garage[file].problem) gaTidy(file);
+    };
+    const embedExp = on => { S.ga.exp = on; try { localStorage.setItem(GA_EXP_KEY, on ? '1' : '0'); } catch { /* private mode */ } };
     const apply = () => {
       if (!S.state) { setTimeout(apply, 150); return; }
       if (want.slot && slotOf(want.slot)) S.slot = want.slot;
@@ -35451,10 +35458,7 @@
       // a car's plate and performance upgrades, as the v10 Customize page sets them: {file, key, plate: text | null (no
       // edit), upgrades: [ids]} (and its parts, paint finish and Experimental: below); each checked as the workshop's own controls check it, the save's garage read if needed
       if (m.sg === 'garage-edit' && slotOf(m.file) && /^[0-9a-f]{8}$/.test(String(m.key))) (async () => {
-        if (!S.garage[m.file]) {
-          try { S.garage[m.file] = await api('/api/garage?file=' + encodeURIComponent(m.file)); } catch (e) { S.garage[m.file] = {failed: e.code || 'request_failed'}; }
-          if (!S.garage[m.file].failed && !S.garage[m.file].problem) gaTidy(m.file);
-        }
+        await embedGarage(m.file);
         const v = (S.garage[m.file]?.vehicles || []).find(x => x.key === m.key);
         if (!v) return;
         seedDraft(slotOf(m.file));
@@ -35469,7 +35473,14 @@
         }
         // the v10 Studio: Experimental on or off (as the Garage's switch), parts {slot: part | null (none) | 'reset'}
         // and the paint finish (item | null: the car's own), each only among what the engine lists for this car
-        if (typeof m.exp === 'boolean') { S.ga.exp = m.exp; try { localStorage.setItem(GA_EXP_KEY, m.exp ? '1' : '0'); } catch { /* private mode */ } }
+        if (typeof m.exp === 'boolean') embedExp(m.exp);
+        // another drive set (as the workshop's slider), and the fuel level 0 to 1 (null: as the save has it)
+        if ('drive' in m && v.driveEdit && gaExpOn(m.file)) {
+          if (m.drive === v.driveSet) delete g.drives[v.key];
+          else if (m.drive === v.model || (S.garage[m.file].drives?.offers?.[v.model] || []).includes(m.drive)) g.drives[v.key] = m.drive === v.model ? null : m.drive;
+          if (g.drives[v.key] && g.specs[v.key] === true) delete g.specs[v.key];
+        }
+        if ('fuel' in m && v.conditionEdit && v.condition?.fuel != null && gaExpOn(m.file)) gaCondFuelSet(m.file, v.key, typeof m.fuel === 'number' ? m.fuel : null);
         if (m.mods && typeof m.mods === 'object' && v.modEdit) {
           const slots = S.garage[m.file]?.mods?.models?.[v.model] || [], set = {...(g.mods[v.key] || {})};
           // v10: a part of any car, in any slot the editor has, is the Mod shop's FORCE (garage.py MODS FORCE: the engine
@@ -35488,6 +35499,41 @@
         if ('finish' in m && v.paintFinish?.edit) {
           const ok = (S.garage[m.file]?.paintFinishes?.items || []).some(x => x.item === m.finish);
           if (!m.finish || m.finish === v.paintFinish.item) delete g.finish[v.key]; else if (ok) g.finish[v.key] = m.finish;
+        }
+        gaTidy(m.file);
+        try { dkFlush(false); } catch { /* kept with the next change */ }
+        if (s?.file === m.file) { S.mainKey = ''; renderMain(); }
+        renderPending(); renderCounts();
+      })();
+      // the v10 Wardrobe: whose clothes its list shows ('' all, 'own', 'npc'), in which category
+      if (m.sg === 'dress-by') {
+        W3E.by = ['own', 'npc'].includes(m.by) ? m.by : ''; W3E.limit = 36;
+        if (m.cat) { W3E.cat = m.cat; W3E.sub = 'all'; }
+        wdRender(true);
+      }
+      // the v10 Wardrobe: a hairstyle, beard, brows, lashes or eye colour picked ('' keeps what the save has)
+      if (m.sg === 'look-pick' && slotOf(m.file)?.file === S.slot) {
+        const who = S.wd.who === 'jason' ? 'jason' : 'lucia', id = String(m.id || ''), eyes = m.kind === 'eyes';
+        const offer = eyes ? (S.items[S.slot]?.eyeColour?.[who]?.offer || []).map(x => x.hash) : (S.items[S.slot]?.barber?.offer?.[who]?.[m.kind] || []).map(x => x.id);
+        if ((!id || (wdExp() && offer.includes(id))) && (eyes || BB_KINDS[who].includes(m.kind))) {
+          const el = document.createElement('i');
+          if (eyes) { Object.assign(el.dataset, {eyeWho: who, eyeKit: id}); onEyes(el); } else { Object.assign(el.dataset, {bbWho: who, bb: m.kind, bbId: id}); onBarber(el); }
+        }
+      }
+      // Jason's house and the other story homes, as the v10 Garage page sets them: {file, on, homes: [ids], exp}
+      if (m.sg === 'garage-house' && slotOf(m.file)) (async () => {
+        await embedGarage(m.file);
+        if (!S.garage[m.file]?.house) return;
+        seedDraft(slotOf(m.file));
+        const d = draftOf(m.file), g = gaDraft(m.file);
+        if (typeof m.exp === 'boolean') embedExp(m.exp);
+        if (typeof m.on === 'boolean') {
+          delete d.restoreSafehouse;
+          const homes = gaHomesOffer(m.file).filter(h => (m.homes || []).includes(h));
+          if (m.on && gaExpOn(m.file) && (gaHouseOffer(m.file) || homes.length)) {
+            d.restoreSafehouse = {experimental: true, ...(homes.length ? {homes} : {})};
+            for (const pid of [GA_HOUSE, ...GA_HOMES.filter(x => homes.includes(x[0])).map(x => x[1])]) { delete g.recover[pid]; delete g.unown[pid]; }
+          }
         }
         gaTidy(m.file);
         try { dkFlush(false); } catch { /* kept with the next change */ }
@@ -35525,8 +35571,10 @@
         for (const c of m.edits || []) {
           const k = `${c.inv}:${c.idx}`, e = {...part[k], ...c};
           for (const f of ['stacks', 'repair']) if (e[f] !== true) delete e[f];     // Money's two options, sent each time
+          // a higher BuckMe limit (tier) is an edit of its own, at the same amount too
+          if (!(slotOf(m.file).items || []).find(x => `${x.inv}:${x.idx}` === k)?.tiers?.some(x => x.tier === e.tier)) delete e.tier; else e.label = 'Bank account (higher BuckMe limit)';
           delete e.keep;          // keep: stuck money made spendable is saved even at the same amount, as Make it spendable does
-          if (e.newValue === e.value && !e.repair && c.keep !== true) delete part[k]; else part[k] = e;   // so is the BuckMe limit fix
+          if (e.newValue === e.value && !e.repair && !e.tier && c.keep !== true) delete part[k]; else part[k] = e;   // so is the BuckMe limit fix
         }
         // Money's switches (past the maximum, the BuckMe limit fix): {"inv:idx": true}, the whole set each time
         if (m.sg === 'money') for (const f of ['stacksOn', 'repairOn']) if (m[f] && typeof m[f] === 'object')
@@ -35684,14 +35732,40 @@
     }
     // the Outfit editor as plain data: the outfit slots, what is worn and the clothes to try on, as it drew them
     // (w3eSlots, w3eWearing, w3ePicker: the categories, search, colours and refusals stay that editor's)
+    // an outfit's card: the pictures of up to four of its pieces, the clothes first
+    function embedPics(who, ids) {
+      const at = id => ['full', 'tops', 'bottoms', 'shoes', 'hats', 'glasses', 'other', 'jewellery', 'under'].indexOf(w3eCatOf(who, id).top);
+      return ids.filter(id => w3eThumb(who, id)).sort((a, b) => at(a) - at(b)).slice(0, 4).map(id => w3eThumb(who, id));
+    }
+    // how many clothes of the category shown are the character's own, and how many other characters'
+    function embedOwn(who, c) {
+      const all = w3eItems(who, c).filter(x => W3E.cat === 'all' || w3eIn(x, W3E.cat)), npc = all.filter(x => x.npc).length;
+      return [all.length - npc, npc];
+    }
+    // the hair, beard, brows, lashes and eyes: what the Barber and Eye colour offer (their picks, for every outfit), then
+    // every other 3D model of the character that is no garment (to look at: no edit writes those)
+    function embedLook(s, who) {
+      const R = S.items[s.file]?.barber, c = R?.characters?.find(x => x.key === who), d = draftOf(s.file), E = S.items[s.file]?.eyeColour?.[who], A = S.models3d, M = A?.manifest;
+      const items = M?.items?.[who] || {}, base = A?.assets?.base;
+      const pic = id => !id || !base ? '' : M?.hairThumbs?.[who]?.has(id) ? new URL(`thumbs/hair/${who}/${id}.webp`, base).href : w3eThumb(who, id);
+      const kinds = !c || c.problem ? [] : BB_KINDS[who].map(k => {
+        const cur = c.current?.[k], stuck = k === 'colour' && c.lookHair && !c.lookHair.recolour && !d.barber?.[who]?.style;
+        return {k, now: cur ? cur.name || '0x' + cur.id.toUpperCase() : '', id: cur?.id || '', pick: d.barber?.[who]?.[k] || '', why: stuck ? T(ERR.save_barber_look_hair) : '',
+          list: stuck ? [] : (R.offer?.[who]?.[k] || []).map(x => ({id: x.id, wears: x.wears || x.id, name: x.source === 'barber' ? x.name : T(x.name), model: items[x.model] ? x.model : '', src: x.source, pic: pic(x.model), sw: R.swatches?.[x.id] || null}))};
+      });
+      if (E?.offer?.length) kinds.push({k: 'eyes', now: E.currentLabel || '', id: E.current || '', pick: d.eyeColour?.[who]?.kit || '', why: '', list: E.offer.map(x => ({id: x.hash, wears: x.hash, name: x.label, model: '', src: '', pic: '', sw: null}))});
+      const has = new Set(kinds.flatMap(x => x.list.map(y => y.model)));
+      return {exp: wdExp(), why: c?.problem ? T(ERR['save_' + c.problem] || ERR.save_barber_layout) : '', kinds,
+        rest: Object.entries(items).filter(([id, g]) => (g.body || g.hair) && !has.has(id)).map(([id, g]) => ({id, slot: g.slot, name: g.n || '0x' + id.toUpperCase(), body: !!g.body, pic: pic(id)}))};
+    }
     function embedDress(s) {
       const who = S.wd.who === 'jason' ? 'jason' : 'lucia', c = OE.data[s.file] && !OE.data[s.file].loading ? oeChar(s.file, who) : null;
       if (!c || c.problem) return null;
       const say = (el, q) => { const x = el.querySelector(q); return x ? words(x) : ''; }, pic = el => el.querySelector('img')?.src || '';
       const P = main.querySelector('.w3e-picker'), all = (el, q) => el ? [...el.querySelectorAll(q)] : [], more = P?.querySelector('[data-act="w3e-more"]');
-      return {sel: OE.sel[s.file]?.[who] || 'current', slots: nw3Host().outfitSlots(who), undo: (OE.hist[s.file] || []).length, q: W3E.q, fav: W3E.fav,
-        copy: !!main.querySelector('[data-act="oe-from-current"]:not(:disabled)'),
-        worn: all(main, '.w3e-wearing .w3e-wear:not(.is-gone)').map(x => ({id: x.dataset.w3dRow, name: say(x, '.w3e-lnm > span'), sub: say(x, '.w3e-lsub'), pic: pic(x), off: x.matches('.is-off'), warn: x.matches('.is-warn'),
+      return {sel: OE.sel[s.file]?.[who] || 'current', slots: nw3Host().outfitSlots(who).map(x => ({...x, pics: embedPics(who, (oeNow(s.file, who, c, x.slot)?.kits || []).map(k => k[0]))})),
+        now: {pieces: c.current.kits.length, pics: embedPics(who, c.current.kits.map(k => k.id)), free: c.slots.some(sl => oeFree(s.file, who, c, sl))}, by: W3E.by || '', own: embedOwn(who, c), look: embedLook(s, who), undo: (OE.hist[s.file] || []).length, q: W3E.q, fav: W3E.fav,
+        worn: all(main, '.w3e-wearing .w3e-wear:not(.is-gone)').map(x => ({id: x.dataset.w3dRow, cat: w3eCatOf(who, x.dataset.w3dRow).top, name: say(x, '.w3e-lnm > span'), sub: say(x, '.w3e-lsub'), pic: pic(x), off: x.matches('.is-off'), warn: x.matches('.is-warn'),
           isNew: !!x.querySelector('.wd3-new'), rm: !!x.querySelector('[data-act="oe-remove"]')})),
         cats: all(P, '.w3e-catb').map(x => ({k: x.dataset.k, t: say(x, 'span'), n: say(x, '.w3e-n'), on: x.matches('.is-on'), pic: pic(x), i: icon(x)})),
         subs: all(P, '.w3e-subs .w3e-chip').map(x => ({k: x.dataset.k, t: say(x, 'span'), n: say(x, '.w3e-n'), on: x.matches('.is-on')})),

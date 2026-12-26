@@ -6,9 +6,8 @@ import { t, num } from '../i18n';
 import { useClassic, act, press, pressSel, Mx, SearchBox, Reading, Tone, Long, type Node_ } from '../classic';
 import { PageHead, Icon, Empty } from '../blocks/blocks';
 import { Person3D } from './person3d';
-import { Dressing, type Dress } from './dress';
+import { Dressing, ExpGate, type Dress } from './dress';
 
-const ExpGate = ({ on, why }: { on?: boolean; why: string }) => <div className={'card xp-bar' + (on ? ' on' : '')}><label className="chip sw"><input type="checkbox" role="switch" checked={!!on} onChange={e => pressSel('[data-wd-exp]', e.target.checked)} />{t('Experimental options')}</label><small>{t(why)}</small></div>;
 
 interface Slider { id: string; g: string; t: string; help: string; v: number; max: number; off: boolean; out: string; note: string; on: boolean; can: boolean; amts: string[]; name?: string; nums?: unknown[]; unset?: boolean }
 export function Body() {
@@ -75,26 +74,40 @@ export function NpcSwap() {
   </>;
 }
 
-const SUBS: [string, string, string][] = [['editor', '3D fitting room', 'cube'], ['clothing', 'Clothing & style', 'shirt'], ['weapons', 'Guns and gear', 'gun'], ['outfits', 'Saved outfits', 'hanger'], ['barber', 'Barber & salon', 'scissors'], ['tools', 'Tools & hair', 'wrench']];
-let opened = false;                                                 // the fitting room first, once per visit of the page
+// the rest of the wardrobe, a card each under the outfits: [the classic part, its name, what is in it, icon]
+const SUBS: [string, string, string, string][] = [
+  ['outfits', 'Ready-made outfits', 'Whole outfits from the game and the story, to put in a free outfit.', 'hanger'],
+  ['clothing', 'Own more clothes', 'Add clothes, tattoos, makeup, piercings and phone cases to what the character owns.', 'shirt'],
+  ['barber', 'Barber & salon', 'Hair, beard, eyes and whole looks, with every note.', 'scissors'],
+  ['weapons', 'Guns and gear', 'Guns and their parts.', 'gun'],
+  ['tools', 'Advanced tools', 'Add by code, story hairstyles, glitches and repairs.', 'wrench']];
+let opened = false;                                                 // the outfits first, once per visit of the page
 export function Wardrobe() {
   const st = useS(), sub = (st.VW?.tab === 'wardrobe' && (st.VW.state as { sub?: string }).sub) || 'editor', editor = sub === 'editor';
-  const v = useClassic<{ sub?: string; exp?: boolean; dress?: Dress | null }>('wardrobe', editor ? { problem: '#panel > .callout, .wd-fixinv, .oe-head ~ .callout.danger', import: '.osh-wrap', notes: '.w3e > .w3e-note', save: '.w3e-save-bad, .w3e-save-txt .wd3-problem', adv: '.nd-card, .w3e-adv' }
+  const v = useClassic<{ sub?: string; exp?: boolean; dress?: Dress | null }>('wardrobe', editor ? { problem: '#panel > .callout, .wd-fixinv, .oe-head ~ .callout.danger', import: '.osh-wrap', notes: '.w3e > .w3e-note', save: '.w3e-save-bad, .w3e-save-txt .wd3-problem', nd: '.nd-card', adv: '.w3e-adv' }
     : { cats: '.wd-cats', main: '#wd-stage > :not(.wd-layout):not(.wd3-legend), #wd-main', warn: '#wd3-sum-warn', sum: '#wd-sum', problem: '#panel > .callout, .wd-fixinv' });
-  const S = v?.state, lead = t('Give Lucia and Jason clothes, outfits and weapons. Nothing changes in your save until you save your edits.');
+  const S = v?.state, lead = t('Pick an outfit and change it in 3D. Nothing changes in your save until you save your edits.');
   const ready = !!v && !v.loading;
   useEffect(() => { if (ready && !opened) { opened = true; if (!editor) act('wd-sub', { sub: 'editor' }); } }, [ready]);
   if (!v || v.loading) return <><PageHead id="wardrobe" lead={lead} /><Reading /></>;
-  const pick = (k: string) => act('wd-sub', { sub: k });
-  return <>
+  const pick = (k: string) => { act('wd-sub', { sub: k }); document.getElementById('view')?.scrollTo(0, 0); }, now = SUBS.find(x => x[0] === sub);
+  const exp = <ExpGate on={S?.exp} why="Shows extra options that haven’t been tested on a PS5 yet." />;
+  if (editor) return <>
     <PageHead id="wardrobe" lead={lead} />
-    <div className="wd-tabs">{SUBS.map(([k, l, i]) => <button key={k} className="card" aria-pressed={sub === k} onClick={() => pick(k)}><Icon n={i} /><b>{t(l)}</b></button>)}</div>
-    <ExpGate on={S?.exp} why="Shows extra options that haven’t been tested on a PS5 yet." />
-    {editor ? <><Mx nodes={v.parts.problem || []} /><Dressing d={S?.dress} parts={v.parts} /></> : <>
-      <Mx nodes={v.parts.problem || []} /><Mx nodes={v.parts.warn || []} />
-      {sub === 'clothing' ? <div className="gc-filter wd-c">{flat(v.parts.cats || []).filter(n => n.k === 'btn').map(n => <button key={n.r} aria-pressed={!!n.on} onClick={() => press(n.r!)}>{n.i ? <Icon n={n.i} /> : null}{n.t} {n.sub ? <small>{n.sub}</small> : null}</button>)}</div> : null}
-      <div className="mx-stack wd-m"><Mx nodes={v.parts.main || []} /></div>
-      {v.parts.sum?.length ? <><h2 className="who-h">{t('Space in this save')}</h2><section className="card mx-card"><Mx nodes={v.parts.sum} /></section></> : null}</>}
+    <Mx nodes={v.parts.problem || []} /><Dressing key={st.who} d={S?.dress} parts={v.parts} />
+    <h2 className="who-h wo-h">{t('The rest of the wardrobe')}</h2>
+    <div className="wo-more">{SUBS.map(([k, l, w, i]) => <button key={k} className="card" onClick={() => pick(k)}><Icon n={i} /><span><b>{t(l)}</b><small>{t(w)}</small></span><Icon n="chevron-right" /></button>)}</div>
+    {v.parts.nd?.length ? <div className="mx-stack"><Mx nodes={v.parts.nd} /></div> : null}
+    {exp}
+  </>;
+  return <>
+    <PageHead id="wardrobe" lead={now ? t(now[2]) : lead} />
+    <div className="wo-back"><button className="chip" onClick={() => pick('editor')}><Icon n="chevron-right" className="flip" />{t('Back to the outfits')}</button><b>{t(now?.[1] || '')}</b></div>
+    {exp}
+    <Mx nodes={v.parts.problem || []} /><Mx nodes={v.parts.warn || []} />
+    {sub === 'clothing' ? <div className="gc-filter wd-c">{flat(v.parts.cats || []).filter(n => n.k === 'btn').map(n => <button key={n.r} aria-pressed={!!n.on} onClick={() => press(n.r!)}>{n.i ? <Icon n={n.i} /> : null}{n.t} {n.sub ? <small>{n.sub}</small> : null}</button>)}</div> : null}
+    <div className="mx-stack wd-m"><Mx nodes={v.parts.main || []} /></div>
+    {v.parts.sum?.length ? <><h2 className="who-h">{t('Space in this save')}</h2><section className="card mx-card"><Mx nodes={v.parts.sum} /></section></> : null}
   </>;
 }
 const flat = (ns: Node_[]): Node_[] => ns.flatMap(n => [n, ...flat(n.c || [])]);

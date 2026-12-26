@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 
 type H = { torque: number; mass: number; drag: number; gears?: number; electric?: boolean; drive?: number; rpm?: number; brake?: number };
+export type { H };
 export type Levels = { engine?: number; transmission?: number; induction?: string | null };
 export type Bar = { k: 'speed' | 'accel' | 'brake'; label: string; now: number };
 
@@ -33,12 +34,12 @@ function place(all: number[], v: number) {
   return Math.max(2, Math.min(100, Math.round(below / (all.length - 1) * 100)));
 }
 
-// bars(model, levels): its three bars (0-100), or null while the data loads or when the model's handling isn't known
+// bars(model, levels, set): set is another drive set's own numbers in place of the model's; its three bars (0-100), or null while the data loads or when the model's handling isn't known
 export function usePerf() {
   const [d, setD] = useState<Data | null>(null);
   useEffect(() => { (data ||= read().catch(() => null)).then(setD); }, []);
-  return (model: string, lv?: Levels | null): Bar[] | null => {
-    const h = d?.h[model];
+  return (model: string, lv?: Levels | null, set?: Partial<H> | null): Bar[] | null => {
+    const own = d?.h[model], h = own && set ? { ...own, ...set } : own;
     if (!d || !h) return null;
     const s = score(h, lv || {});
     return BARS.map(([k, label]) => ({ k, label, now: place(d.rank[k], s[k]) }));

@@ -4,7 +4,7 @@ import { useS, set, get, saveName, pendingN, pendingOf } from '../store';
 import { t, money, when } from '../i18n';
 import { PageHead, Icon, Duo, Avatar, Chip, AmountCard, Risk, RiskLegend, type RiskKind } from '../blocks/blocks';
 import { frameGo } from '../bridge';
-import { moneyItems, moneyNow, moneySaved, setMoney, addBank, maxAll, resetMoney, key, KIND, limit, stacksOn, setStacks, repairOn, setRepair, unstick } from '../money';
+import { moneyItems, moneyNow, moneySaved, setMoney, addBank, maxAll, resetMoney, key, KIND, limit, stacksOn, setStacks, repairOn, setRepair, unstick, tierOf, setTier } from '../money';
 import type { EngineState, MoneyItem, Slot, Who } from '../types';
 import { Consumables } from './consumables';
 import { Ammo } from './ammo';
@@ -82,6 +82,15 @@ function Money() {
         {repairOn(x) ? <p className="ok"><Icon n="check" />{t('Will be fixed when you save.')} <button className="chip" onClick={() => setRepair(x, false)}>{t('Undo')}</button></p>
           : <button className="btn pri" onClick={() => setRepair(x, true)}>{t('Fix the BuckMe limit')}</button>}</div>);
     }
+    const up = tierOf(x), more = (x.tiers || []).filter(y => y.max > x.max);
+    // the bank's money boxes of a higher BuckMe tier; not beside a problem to fix first
+    if (more.length && !(x.stuck! > 0) && !(x.foreignBoxes! > 0) && (up || x.value <= x.max))
+      out.push(<details key="ti" className="mc-more" open={!!up || undefined}>
+        <summary><Icon n="chevron-down" /><span>{t('Need a higher BuckMe limit?')}</span><Risk kind="untested" /></summary>
+        <div className="presets mc-tier">{more.map(y => <button key={y.tier} className="chip" aria-pressed={up?.tier === y.tier} onClick={() => setTier(x, up?.tier === y.tier ? null : y.tier)}>
+          {up?.tier === y.tier ? <Icon n="check" /> : null}{t('Raise to {0}', money(y.max))}</button>)}</div>
+        <p>{t('Adds the money boxes BuckMe gets later in the story, so your bank can hold more and shops can spend all of it. Your money stays as it is until you change the amount. The app can keep its early look. We don’t know yet what the game does when the story adds a box you already have, so keep a copy of your save.')}</p>
+      </details>);
     if ((x.kind === 'bank' || x.kind === 'pending') && (x.maxStacks || 0) > x.max)
       // folded under the card ("Need more than $2,000,000?"), open while it is on, its risk shown even when folded
       out.push(<details key="st" className="mc-more" open={stacksOn(x) || undefined}>
@@ -107,7 +116,7 @@ function Money() {
       shortcuts={[...steps.map(([l, n]): [string, () => void] => [l, () => setMoney([[x, now + n]])]), [t('Max'), () => setMoney([[x, limit(x)]])]]}>{extra(x)}</AmountCard>;
   };
   const cash = items.filter(x => x.kind === 'cash'), shared = items.filter(x => x.kind !== 'cash');
-  const risks = shared.flatMap((x): RiskKind[] => x.kind === 'stash' ? ['untested'] : (x.maxStacks || 0) > x.max ? [optRisk(x)] : []);
+  const risks = shared.flatMap((x): RiskKind[] => x.kind === 'stash' ? ['untested'] : [...((x.maxStacks || 0) > x.max ? [optRisk(x)] : []), ...(x.tiers?.length ? ['untested' as const] : [])]);
   const total = shared.reduce((a, x) => a + moneyNow(x), 0);
   return <>
     <PageHead id="money" noWho lead={t('Type an amount or use the shortcuts. The old amount stays shown until you save.')} />

@@ -23,13 +23,19 @@ const flags = () => ({ stacksOn: { ...pendingOf(get())?.stacksOn }, repairOn: { 
 // a BuckMe queue already past the default cap was queued with the option: it stays on, so an edit isn't cut back
 export const stacksOn = (x: MoneyItem, f = flags().stacksOn) => !!f[key(x)] || (x.kind === 'pending' && x.value > x.max);
 export const repairOn = (x: MoneyItem, f = flags().repairOn) => !!f[key(x)];
-export const limit = (x: MoneyItem, f?: Flags) => stacksOn(x, f) && x.maxStacks ? x.maxStacks : x.max;
+// a higher BuckMe limit picked with this save's bank change: its boxes raise the maximum
+export const tierOf = (x: MoneyItem) => { const k = pendingOf(get())?.money?.[key(x)]?.tier; return x.tiers?.find(y => y.tier === k && y.max > x.max); };
+export const maxOf = (x: MoneyItem, tier = tierOf(x)) => tier?.max ?? x.max;
+export const limit = (x: MoneyItem, f?: Flags, tier = tierOf(x)) => stacksOn(x, f) && x.maxStacks ? x.maxStacks + maxOf(x, tier) - x.max : maxOf(x, tier);
 
 // above its limit, an amount is brought down to it (the engine would write the limit)
-export function setMoney(list: [MoneyItem, number | string][], fl = flags(), label?: string, keep?: true) {
+export function setMoney(list: [MoneyItem, number | string][], fl = flags(), label?: string, keep?: true, tier?: string | null) {
   const s = slotOf(get()); if (!s) return;
-  const edits = list.map(([x, v]) => ({ inv: x.inv, idx: x.idx, value: x.value, newValue: Math.max(0, Math.min(limit(x, fl.stacksOn), Math.round(Number(v) || 0))),
-    label: label || kindEn(x), stacks: stacksOn(x, fl.stacksOn) && x.maxStacks ? true : undefined, repair: repairOn(x, fl.repairOn) || undefined, keep }));
+  const edits = list.map(([x, v]) => {
+    const up = tier === undefined ? tierOf(x) : x.tiers?.find(y => y.tier === tier);
+    return { inv: x.inv, idx: x.idx, value: x.value, newValue: Math.max(0, Math.min(Math.max(limit(x, fl.stacksOn, up), tier === null ? x.value : 0), Math.round(Number(v) || 0))), tier: up?.tier,
+    label: label || kindEn(x), stacks: stacksOn(x, fl.stacksOn) && x.maxStacks ? true : undefined, repair: repairOn(x, fl.repairOn) || undefined, keep };
+  });
   tell({ sg: 'money', file: s.file, edits, ...fl });
 }
 // past the maximum on or off; off brings an amount above the maximum back to it
@@ -38,6 +44,8 @@ export function setStacks(x: MoneyItem, on: boolean) {
   if (on) fl.stacksOn[key(x)] = true; else delete fl.stacksOn[key(x)];
   setMoney([[x, moneyNow(x)]], fl);
 }
+// a higher BuckMe limit, or back to the save's own (null): an amount only that limit allowed comes down with it
+export const setTier = (x: MoneyItem, tier: string | null) => setMoney([[x, moneyNow(x)]], flags(), undefined, undefined, tier);
 // the BuckMe limit fix on or off: the bank's amount stays as it is
 export function setRepair(x: MoneyItem, on: boolean) {
   const fl = flags();
@@ -52,6 +60,6 @@ export function unstick(x: MoneyItem) {
   setMoney([[x, Math.min(x.value, x.max)]], fl, 'Bank account (made spendable)', true);
 }
 export const addBank = (v: number) => { const b = moneyItems().find(x => x.kind === 'bank'); if (b) setMoney([[b, moneyNow(b) + v]]); };
-export const maxAll = () => setMoney(moneyItems().filter(x => ['bank', 'savings', 'cash'].includes(x.kind)).map(x => [x, x.max]));
-export const resetMoney = () => setMoney(moneyItems().map(x => [x, x.value]));
-export const undoMoney = (k: string) => { const x = moneyItems().find(i => key(i) === k); if (x) setMoney([[x, x.value]]); };
+export const maxAll = () => setMoney(moneyItems().filter(x => ['bank', 'savings', 'cash'].includes(x.kind)).map(x => [x, maxOf(x)]));
+export const resetMoney = () => setMoney(moneyItems().map(x => [x, x.value]), flags(), undefined, undefined, null);
+export const undoMoney = (k: string) => { const x = moneyItems().find(i => key(i) === k); if (x) setMoney([[x, x.value]], flags(), undefined, undefined, null); };

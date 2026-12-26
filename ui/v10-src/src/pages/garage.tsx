@@ -12,17 +12,23 @@ import { useSlotApi } from '../detail';
 import { useLocal, vehiclePic } from '../art';
 import { usePerf, type Levels } from '../perf';
 import { Studio } from './studio';
-import { PageHead, Chip, Empty, Icon, Avatar } from '../blocks/blocks';
+import { PageHead, Chip, Empty, Icon, Avatar, Risk } from '../blocks/blocks';
 import type { Who } from '../types';
 
 export interface Car { model: string; key: string; label: string; where: string; property?: string | null; spotId?: string | null;
   owner?: Who | null; plate?: string | null; modded?: boolean; perf?: Levels | null;
   plateEdit?: boolean; plateWhy?: string | null; upgradeWhy?: string | null; callOnly?: boolean; upgradeEdit?: boolean; upgrades?: { installed?: string[]; canAdd?: string[]; blocked?: string[] } | null;
   installedParts?: string[]; repairCost?: number | null; modEdit?: boolean;
-  mods?: { words?: string[]; slots?: Record<string, { part: string | null }> } | null; paintFinish?: { item: string | null; name?: string; edit?: boolean } | null }
+  mods?: { words?: string[]; slots?: Record<string, { part: string | null }> } | null; paintFinish?: { item: string | null; name?: string; edit?: boolean } | null;
+  driveEdit?: boolean; driveWhy?: string | null; driveSet?: string | null;
+  conditionEdit?: boolean; conditionWhy?: string | null; condition?: { fuel?: number | null } | null }
+// another car's whole setup: share is how much goes to the front wheels, in thousandths; brakes too
+interface DriveSet { label: string; model: string; share: number; mass: number; torque: number; top: number; brakes: number }
 export interface Garage { failed?: string; problem?: string | null; vehicles?: Car[]; freeSpots?: number;
   properties?: { id: string; label: string }[]; catalogue?: { model: string; name?: string; class?: string }[];
   mods?: { models?: Record<string, Slot[]>; names?: Record<string, string>; addModels?: string[]; slots?: { slot: string; label?: string }[]; groups?: Record<string, string>; plates?: Record<string, { name: string; img?: string }> };
+  drives?: { sets?: Record<string, DriveSet>; offers?: Record<string, string[]> } | null;
+  house?: { house?: string; restorable?: boolean; alreadyRestored?: boolean; homes?: Record<string, string> } | null;
   paintFinishes?: { items?: { item: string; name?: string; shift?: boolean; shop?: boolean; seenOn?: string[] }[] } }
 export interface Slot { slot: string; label?: string; options?: string[]; nullable?: boolean; stock?: string[] }
 
@@ -88,7 +94,72 @@ export function Garage() {
         <button className="gc-fix" onClick={fix} aria-label={t('Customize') + ' · ' + c.label}><Icon n="wrench" />{t('Customize')}</button>
       </article>;
     })}</div>}
+    {s ? <House g={g} file={s.file} /> : null}
   </>;
+}
+
+const Exp = ({ on, set }: { on: boolean; set: (v: boolean) => void }) =>
+  <label className="chip sw"><input type="checkbox" role="switch" checked={on} onChange={e => set(e.target.checked)} />{t('Experimental')}</label>;
+
+// Jason's house after the story (engine/safehouse.py), with the other story homes: the classic Garage's rules (gaHouseHTML)
+const HOMES: [string, string][] = [['motel', 'Starlet Motel in Port Gellhorn'], ['bayside', 'Bayside Apartment'], ['yhotel', 'Y Hotel']];
+function House({ g, file }: { g: Garage; file: string }) {
+  const cl = pendingOf(useS()), h = g.house, exp = !!cl?.garageExp, draft = cl?.dirty ? cl.house : null, homes = draft?.homes || [];
+  const offer = !!h?.restorable && !h.alreadyRestored;
+  if (!h || (!offer && h.house !== 'story' && h.house !== 'standing')) return null;
+  const send = (m: { on?: boolean; homes?: string[]; exp?: boolean }) => tell({ sg: 'garage-house', file, ...m });
+  const canHomes = h.restorable && ['burnt', 'standing'].includes(h.house || ''), ready = exp && (!!draft || !offer);
+  const pick = (id: string) => { const n = homes.includes(id) ? homes.filter(x => x !== id) : [...homes, id]; send({ on: offer || n.length > 0, homes: n }); };
+  return <section className="card car-house">
+    <header><Icon n="home" /><h2>{t('Restore Jason’s house')}</h2><Risk kind="untested" />{canHomes ? <Exp on={exp} set={v => send({ exp: v })} /> : null}</header>
+    {!canHomes ? <p className="car-why"><Icon n="lock" />{t('The story isn’t finished in this save. Play to the end of The End of the Road and download the save again, then the house can come back.')}</p> : <>
+      {offer ? <>
+        <ul className="car-notes">{['Some things stay wrong: the roof can show holes from above, Dolores’ enclosure is missing, and Lucia can’t sleep in the bed.', 'Don’t leave money in the bedroom stash there. One player lost it when switching characters.',
+          'It closes a step of Chapter 5 that the game keeps open. If a game update adds more story, it may not start on this save.', 'Only the save from before this edit brings the old state back, so keep that download.'].map(x => <li key={x}>{t(x)}</li>)}</ul>
+        <button className={'btn ' + (draft ? 'sec' : 'pri')} disabled={!exp} onClick={() => send({ on: !draft })}><Icon n={draft ? 'undo' : 'wrench'} />{t(draft ? 'Don’t restore the house' : 'Restore Jason’s house')}</button>
+      </> : <p className="car-why"><Icon n="check" />{t('Jason’s house is back in this save already.')}</p>}
+      <h3>{t('Open the other story homes too')}</h3>
+      <div className="car-ups">{HOMES.map(([id, name]) => { const open = h.homes?.[id] === 'open', on = homes.includes(id);
+        return <button key={id} className={'car-upt' + (open ? ' is-has' : on ? ' is-on' : '')} aria-pressed={open || on} disabled={!ready || h.homes?.[id] !== 'shut'} onClick={() => pick(id)}>
+          <Icon n={open || on ? 'check' : 'plus'} /><b>{t(name)}</b>{open || on ? <small>{t(open ? 'Open already' : 'Will be opened')}</small> : null}</button>; })}</div>
+    </>}
+  </section>;
+}
+
+// a parked car's drive: only whole setups of the game's cars, one tile a share, the car's own always there (app.js gaDriveStops)
+function Drive({ c, g, now, exp, edit }: { c: Car; g: Garage; now: string; exp: boolean; edit: (m: Record<string, unknown>) => void }) {
+  const sets = g.drives?.sets || {}, seen = new Set<number>(), stops: { id: string; d: DriveSet }[] = [];
+  for (const id of [now, c.model, c.driveSet || '', ...(g.drives?.offers?.[c.model] || [])]) {
+    const d = sets[id];
+    if (d && !stops.some(x => x.id === id) && (id === c.model || !seen.has(d.share))) stops.push({ id, d });
+    if (d) seen.add(d.share);
+  }
+  stops.sort((a, b) => b.d.share - a.d.share);
+  const own = sets[c.model], on = sets[now], pc = (n: number) => num(Math.round(n) / 10) + '%';
+  const name = (d: DriveSet) => t(d.share <= 0 ? 'Rear-wheel drive' : d.share >= 1000 ? 'Front-wheel drive' : 'All-wheel drive');
+  const facts: [string, 'mass' | 'torque' | 'top' | 'brakes', string][] = [['Weight', 'mass', ' kg'], ['Engine', 'torque', ' Nm'], ['Top speed', 'top', ' km/h'], ['Front brakes', 'brakes', '%']];
+  const val = (d: DriveSet, k: 'mass' | 'torque' | 'top' | 'brakes', u: string) => k === 'brakes' ? pc(d.brakes) : num(d[k]) + u;
+  return <>
+    <div className="car-ups car-drv">{stops.map(({ id, d }) =>
+      <button key={id} className={'car-upt' + (id === now ? ' is-on' : '')} aria-pressed={id === now} disabled={!exp && id !== now && id !== c.model} onClick={() => edit({ drive: id })}>
+        <Icon n={id === now ? 'check' : 'car'} /><b>{name(d)}</b>
+        <small>{d.share > 0 && d.share < 1000 ? `${pc(d.share)} ${t('front')} / ${pc(1000 - d.share)} ${t('rear')} · ` : ''}{id === c.model ? t('this car’s own') : d.label}</small></button>)}</div>
+    {now !== c.model && on && own ? <div className="car-parts car-set">{facts.map(([l, k, u]) => <span key={k} className="tag">{t(l)} {val(on, k, u)}{on[k] !== own[k] ? ` (${val(own, k, u)})` : ''}</span>)}</div> : null}
+    {stops.length > 1 ? <p className="car-why">{t('The whole setup comes along: weight, engine, gears, grip, brakes and suspension. This car keeps its looks and its parts.')}</p> : null}
+  </>;
+}
+
+// the fuel level: the knob moves freely, the edit goes when it is let go
+function Fuel({ level, was, off, set: send }: { level: number; was: number; off: boolean; set: (v: number | null) => void }) {
+  const [v, setV] = useState(level);
+  useEffect(() => setV(level), [level]);
+  const put = () => { if (v !== level) send(v === was ? null : v / 100); };
+  return <div className="car-fuel">
+    <input type="range" min={0} max={100} value={v} disabled={off} aria-label={t('Fuel level')} aria-valuetext={v + '%'} onChange={e => setV(+e.target.value)} onPointerUp={put} onKeyUp={put} onBlur={put} />
+    <b className="num">{num(v)}%</b>
+    <button className="chip" disabled={off || level === 100} onClick={() => send(was === 100 ? null : 1)}>{t('Fill up')}</button>
+    {level !== was ? <button className="chip" onClick={() => send(null)}><Icon n="undo" />{t('Undo')}</button> : null}
+  </div>;
 }
 
 // --- one car's Customize page: its plate and performance upgrades (the classic workshop's, through the bridge:
@@ -152,7 +223,9 @@ export function CarPage() {
   const installed = new Set(c.upgrades?.installed || []), can = c.upgrades?.canAdd || [];
   const lv: Levels = { ...(c.perf || {}) };
   for (const [id, , , add] of UP) if (installed.has(id) || ups.has(id)) Object.assign(lv, add);
-  const now = perf(c.model, lv), base = perf(c.model, c.perf);
+  const exp = !!cl?.garageExp, drv = draft?.drives?.[c.key], drive = drv === undefined ? c.driveSet || c.model : drv || c.model;
+  const ds = drive !== c.model ? g.drives?.sets?.[drive] : null, fuel = c.condition?.fuel, fuelWas = Math.round((fuel ?? 0) * 100);
+  const now = perf(c.model, lv, ds && { mass: ds.mass, torque: ds.torque, drive: ds.share / 1000 }), base = perf(c.model, c.perf);
   const away = c.plateWhy === 'not_parked' && c.upgradeWhy === 'not_parked';
   const toggle = (id: string) => { const n = new Set(ups); if (n.has(id)) n.delete(id); else n.add(id); edit({ upgrades: [...n] }); };
   return <>
@@ -208,6 +281,15 @@ export function CarPage() {
           </>}
         </div>
       </div>
+      {c.driveEdit || c.driveWhy === 'police_spec' || fuel != null ? <div className="car-grid car-xp">
+        {c.driveEdit || c.driveWhy === 'police_spec' ? <div className="car-blk">
+          <h2>{t('Drive: front, all or rear')} <Risk kind="untested" /></h2>
+          {c.driveEdit ? <Drive c={c} g={g} now={drive} exp={exp} edit={edit} />
+            : <p className="car-why"><Icon n="lock" />{t('This car is on its police spec. Take that off and save, then open the save here again to change its drive.')}</p>}</div> : null}
+        {fuel != null ? <div className="car-blk"><h2>{t('Fuel level')} <Risk kind="untested" /></h2>
+          <Fuel level={Math.round((draft?.condition?.[c.key]?.fuel ?? fuel) * 100)} was={fuelWas} off={!exp || !c.conditionEdit} set={v => edit({ fuel: v })} /></div> : null}
+        <div className="car-blk car-exp"><Exp on={exp} set={v => edit({ exp: v })} /></div>
+      </div> : null}
       {/* out of a garage spot: plate and upgrades locked for the same reason, said once */}
       {away ? <p className="car-why car-away"><Icon n="lock" />{t('This car isn’t in a garage spot (for example, it’s at a safehouse’s parking), so its plate and upgrades stay as they are. Park it in a garage spot and save in the game to change them. The Studio’s parts and paint can be changed anywhere.')}</p> : null}
 
