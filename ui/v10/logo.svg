@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="880" viewBox="80 80 1400 880">
+<defs>
+ <linearGradient id="sunset" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2455df"/><stop offset=".42" stop-color="#d52bd2"/><stop offset=".72" stop-color="#ff669e"/><stop offset="1" stop-color="#ffb34b"/></linearGradient>
+ <linearGradient id="pink" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#ff27c8"/><stop offset=".55" stop-color="#a600ff"/><stop offset="1" stop-color="#20cfff"/></linearGradient>
+ <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f3dfff"/></linearGradient>
+ <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="13" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <clipPath id="vclip"><path d="M112 110 H438 L565 362 L690 110 H1020 L565 928 Z"/></clipPath>
+ <clipPath id="iclip"><path d="M1050 110 H1365 V928 H1050 Z"/></clipPath>
+</defs>
+<rect width="1400" height="880" fill="#030207"/>
+<!-- oversized VI -->
+<g filter="url(#glow)">
+ <path d="M112 110 H438 L565 362 L690 110 H1020 L565 928 Z" fill="url(#sunset)" stroke="#3b005e" stroke-width="28" stroke-linejoin="miter"/>
+ <path d="M112 110 H438 L565 362 L690 110 H1020 L565 928 Z" fill="none" stroke="#fff" stroke-width="10"/>
+ <path d="M1050 110 H1365 V928 H1050 Z" fill="url(#sunset)" stroke="#3b005e" stroke-width="28"/>
+ <path d="M1050 110 H1365 V928 H1050 Z" fill="none" stroke="#fff" stroke-width="10"/>
+</g>
+<!-- palm silhouettes -->
+<g clip-path="url(#vclip)" fill="#39106f" opacity=".72">
+ <path d="M280 460 Q290 300 325 205 Q318 320 310 460Z"/>
+ <path d="M316 220 Q220 130 170 175 Q245 170 310 239 Q210 215 190 265 Q265 238 316 250 Q245 285 238 325 Q300 278 329 258 Q350 330 390 340 Q360 275 340 245 Q420 270 455 240 Q380 225 340 225 Q415 170 400 135 Q355 185 326 215 Q330 145 300 120 Q300 180 316 220Z"/>
+ <path d="M655 550 Q670 380 710 285 Q700 410 690 550Z"/>
+ <path d="M705 300 Q615 220 565 260 Q635 260 700 320 Q615 300 580 345 Q650 325 705 335 Q640 385 640 420 Q690 375 720 345 Q745 420 790 425 Q755 365 735 335 Q810 360 850 325 Q780 315 735 310 Q810 255 790 220 Q745 270 715 295 Q715 220 680 200 Q685 265 705 300Z"/>
+</g>
+<!-- skyline and palms in I -->
+<g clip-path="url(#iclip)">
+ <g fill="#38106e" opacity=".9">
+  <path d="M1060 665h55v-100h18v-30h12v130h34v-175h20v-30h12v205h34v-115h18v-38h12v153h55v230h-270z"/>
+  <path d="M1110 560h8v-45h4v45 M1210 500h8v-52h4v52 M1300 610h8v-42h4v42" fill="#35106d"/>
+ </g>
+ <g fill="#ffb4f1" opacity=".7">
+  <path d="M1080 590h7v8h-7zm18 0h7v8h-7zm18 0h7v8h-7zm60-55h7v8h-7zm18 0h7v8h-7zm0 20h7v8h-7zm18 0h7v8h-7zm60 65h7v8h-7zm18 0h7v8h-7z"/>
+ </g>
+ <g stroke="#421078" stroke-width="5" fill="none" opacity=".9"><circle cx="1297" cy="760" r="78"/><circle cx="1297" cy="760" r="12"/><path d="M1297 682v156m-78-78h156m-133-55 110 110m0-110-110 110"/></g>
+ <path d="M1050 850 Q1200 825 1365 850 V928 H1050Z" fill="#ff9acb" opacity=".35"/>
+ <path d="M1055 875h305m-285 15h265m-240 15h215" stroke="#ffb7ee" stroke-width="5" opacity=".55"/>
+</g>
+<!-- foreground title -->
+<g filter="url(#glow)" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-style="italic" text-anchor="middle">
+ <text x="775" y="603" font-size="190" letter-spacing="-8" fill="#090313" stroke="#08020d" stroke-width="44" paint-order="stroke">SAVE EDITOR</text>
+ <text x="775" y="603" font-size="190" letter-spacing="-8" fill="url(#white)" stroke="url(#pink)" stroke-width="13" paint-order="stroke">SAVE EDITOR</text>
+ <text x="775" y="603" font-size="190" letter-spacing="-8" fill="url(#white)">SAVE EDITOR</text>
+</g>
+<!-- neon brush underline -->
+<path d="M420 650 Q780 600 1455 620 Q1110 665 650 690 Q520 700 420 650Z" fill="#08020d" stroke="#08020d" stroke-width="20"/>
+<path d="M430 650 Q790 605 1440 620 Q1050 660 650 680 Q520 687 430 650Z" fill="none" stroke="#ff22c8" stroke-width="13"/>
+<path d="M475 660 Q820 625 1380 628" fill="none" stroke="#ff4bd4" stroke-width="5"/>
+</svg>

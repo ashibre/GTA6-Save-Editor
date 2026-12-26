@@ -1,0 +1,43 @@
+/* The classic page (ui/index.html) shown in the v10 page's frame (?embed=1, html.sg-embed): the v10 page has the menu,
+   steps, save picker, character switch and changes column, so this page's own are hidden, and what is left takes the
+   v10 look (its cards, buttons and spacing). Tokens only. */
+
+/* the classic page's own frame: its header, steps, save card, section tabs, nudges, footer and Save bar */
+.sg-embed #mast, .sg-embed .foot, .sg-embed .skip, .sg-embed .title-card.save-head, .sg-embed .st3-guide, .sg-embed .support-nudge,
+.sg-embed .hub, .sg-embed .edit-local, .sg-embed #pending, .sg-embed #passed { display: none !important; }
+.sg-embed, .sg-embed body { background: var(--sg-bg); }
+.sg-embed body { padding: 0 !important; margin: 0; --bar-h: 0px; }
+.sg-embed .shell-main { display: block; margin: 0; padding: 0; max-width: none; }
+.sg-embed #main { max-width: 1040px; margin: 0 auto; padding: var(--sg-space-5) var(--sg-space-7) var(--sg-space-8); }
+
+/* cards and groups as the v10 cards: one surface, a hairline, the large radius */
+.sg-embed #main .group, .sg-embed #main .card, .sg-embed #main .panel-card {
+  background: var(--sg-surface-1); border: 1px solid var(--sg-line-1); border-radius: var(--sg-radius-lg); box-shadow: none; }
+/* buttons as the v10 pills */
+.sg-embed #main .btn { border-radius: var(--sg-radius-pill); font-weight: 600; }
+.sg-embed #main .btn.primary { background: var(--sg-accent-solid); color: var(--sg-sunset-ink); border-color: transparent; }
+.sg-embed #main input[type="number"], .sg-embed #main input[type="text"], .sg-embed #main input[type="search"], .sg-embed #main select {
+  border-radius: var(--sg-radius-md); background: var(--sg-bg); }
+
+/* the character not being edited, where the section shows both side by side (v10's Lucia or Jason switch) */
+.sg-embed[data-who="lucia"] #main [data-who-col="jason"], .sg-embed[data-who="jason"] #main [data-who-col="lucia"] { display: none !important; }
+
+@media (max-width: 900px) { .sg-embed #main { padding: var(--sg-space-4); } }
+
+/* the section's tabs and its own title: the v10 menu and header have them */
+.sg-embed .edit-nav { display: none !important; }
+.sg-embed #panel [data-embed-dup] { display: none; }
+/* the section's own Lucia or Jason pickers: the v10 header's switch drives them */
+.sg-embed .wd3-who-row, .sg-embed .pp3-switch, .sg-embed .w3e-whos, .sg-embed .ns-step:has(.ns-who-card) { display: none !important; }
+
+/* one part of the page alone, laid by the v10 page over its own place for it (html[data-only]): the Teleport map, the
+   body in 3D, the Outfit editor */
+.sg-embed[data-only="map"] body, .sg-embed[data-only="body"] body { overflow: hidden; }
+.sg-embed[data-only="map"] .tp3d { position: fixed; inset: 0; z-index: 50; height: auto; margin: 0; }
+.sg-embed[data-only="body"] #b3d-box { position: fixed; inset: 0; z-index: 50; overflow: auto; padding: var(--sg-space-3); background: var(--sg-bg); }
+.sg-embed[data-only="outfit"] #main { padding: 0; max-width: none; }
+.sg-embed[data-only="outfit"] #panel > :not(#wd-stage) { display: none !important; }
+/* a dialog alone, over the v10 page */
+.sg-embed.sg-modal, .sg-embed.sg-modal body { background: transparent; }
+.sg-embed.sg-modal:not([data-only="map"], [data-only="body"], [data-only="outfit"]) #main { visibility: hidden; }
+.sg-embed .sv3-keep { display: none !important; }
