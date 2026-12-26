@@ -11066,6 +11066,10 @@ class H(BaseHTTPRequestHandler):
             data = re.sub(rb'(src|href)="([^"?]+\.(?:js|css))"',
                           rb'\1="\2?v=' + VERSION.encode() + rb'"', data)
         headers = {'X-Content-Type-Options': 'nosniff'}
+        if f.suffix.lower() in ('.webp', '.png', '.jpg', '.jpeg'):
+            # pictures (ui/art, the user's ui/local) hardly ever change: the browser keeps them a day instead of fetching
+            # hundreds again on every visit to a page of cards
+            headers['Cache-Control'] = 'private, max-age=86400'
         if f.suffix == '.html':                          # engine/models3d.py: the page's one policy (Teleport map, View in 3D)
             headers.update({'Content-Security-Policy': models3d.page_csp(data, CFG), 'Referrer-Policy': 'no-referrer'})
         ctype = STATIC_TYPES.get(f.suffix.lower()) or mimetypes.guess_type(str(f))[0] or 'application/octet-stream'

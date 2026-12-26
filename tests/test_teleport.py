@@ -505,7 +505,7 @@ class Page(unittest.TestCase):
         self.assertEqual(len(maps), 1)
         import base64, hashlib
         self.assertIn("'sha256-%s'" % base64.b64encode(hashlib.sha256(maps[0]).digest()).decode(), csp)
-        for part in ("default-src 'self'", "connect-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"):
+        for part in ("default-src 'self'", "connect-src 'self'", "object-src 'none'", "frame-ancestors 'self'", "base-uri 'none'"):
             self.assertIn(part, csp)
         script_src = next(p for p in csp.split(';') if p.strip().startswith('script-src'))
         self.assertNotIn('unsafe-inline', script_src)

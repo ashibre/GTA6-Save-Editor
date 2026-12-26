@@ -179,7 +179,8 @@ def page_csp(html, cfg):
     invite is alive, so the Join Discord links can fail over to the older invite; nothing about the player or their save
     is sent), plus the Save Garage assets origin while 3D is on. Styles allow inline style attributes (the page sets a
     few); pictures may be data: or blob: URLs, or the assets origin's (the 3D editor's garment pictures). No workers,
-    plugins, frames or other base."""
+    plugins or other base; frames only from this server (the v10 page shows the classic page in one), and only it may
+    frame a page."""
     import base64
     import hashlib
     hashes = ["'sha256-%s'" % base64.b64encode(hashlib.sha256(m.group(1)).digest()).decode()
@@ -193,4 +194,4 @@ def page_csp(html, cfg):
         "default-src 'self'", 'script-src ' + ' '.join(["'self'"] + hashes),
         "style-src 'self' 'unsafe-inline'", 'img-src ' + ' '.join(img), "font-src 'self'",
         'connect-src ' + ' '.join(connect), "media-src 'self'", "worker-src 'none'", "object-src 'none'", "base-uri 'none'",
-        "form-action 'self'", "frame-ancestors 'none'"])
+        "form-action 'self'", "frame-ancestors 'self'"])     # framed by this app's own pages only (ui/v10 shows the classic page)
