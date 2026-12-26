@@ -180,7 +180,8 @@ def page_csp(html, cfg):
     is sent), plus the Save Garage assets origin while 3D is on. Styles allow inline style attributes (the page sets a
     few); pictures may be data: or blob: URLs, or the assets origin's (the 3D editor's garment pictures). No workers,
     plugins or other base; frames only from this server (the v10 page shows the classic page in one), and only it may
-    frame a page."""
+    frame a page. No form is ever submitted (form-action 'none'): the page's forms are all handled by
+    its own script, which stops the submit, so a form that markup put into the page can't post to the API."""
     import base64
     import hashlib
     hashes = ["'sha256-%s'" % base64.b64encode(hashlib.sha256(m.group(1)).digest()).decode()
@@ -194,4 +195,4 @@ def page_csp(html, cfg):
         "default-src 'self'", 'script-src ' + ' '.join(["'self'"] + hashes),
         "style-src 'self' 'unsafe-inline'", 'img-src ' + ' '.join(img), "font-src 'self'",
         'connect-src ' + ' '.join(connect), "media-src 'self'", "worker-src 'none'", "object-src 'none'", "base-uri 'none'",
-        "form-action 'self'", "frame-ancestors 'self'"])     # framed by this app's own pages only (ui/v10 shows the classic page)
+        "form-action 'none'", "frame-ancestors 'self'"])     # framed by this app's own pages only (ui/v10 shows the classic page)

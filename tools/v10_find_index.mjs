@@ -12,7 +12,7 @@ const code = src.slice(a, c + 1).join('\n').replace(/^  const /gm, 'var ');
 const ctx = vm.createContext({});
 for (let n = 0; ; n++) {
   try { vm.runInContext(code, ctx); break; }
-  catch (e) { const m = /^(\w+) is not defined/.exec(e.message); if (!m || n > 50) throw e; ctx[m[1]] = () => ''; }
+  catch (e) { const m = /^(\w+) is not defined/.exec(e.message); if (!m || n > 50) throw e; ctx[m[1]] = Object.assign(() => '', { map: () => [] }); }
 }
 const tags = h => String(h).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 const out = ctx.FIND.map(([t, w, k, go]) => ({ t, w, k, go }));
