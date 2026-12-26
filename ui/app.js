@@ -33,6 +33,8 @@
   const itemTested = (n, max) => Math.max(max ?? ITEM_SEEN, n || 0);          // the most known to load, for this character
   const itemCap = (n, max, headroom) => Math.max((max ?? ITEM_SEEN) + (headroom ?? ITEM_HEADROOM), n || 0);   // the most Save Garage writes
   const nf2 = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
+  // shown inside the v10 page's frame (see the start of the page, ?embed=1)
+  const EMBED = new URLSearchParams(location.search).has('embed') && window.parent !== window;
   const main = $('#main'), routeEl = $('#route'), statusEl = $('#status'), pendingEl = $('#pending'), toastEl = $('#toast');
   // an icon from the sprite in index.html (Lucide, plus the gun, ammo and road signs drawn for Save Garage); flip: mirrored right to left
   const ic = (id, flip) => `<svg class="icon${flip ? ' icon--flip' : ''}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
@@ -2777,7 +2779,7 @@
     if (S.gunQ && main.querySelector('[data-gun-scope]')) gunsFilter();   // the Guns tab's search stays applied (1.57.0)
     if (newView && motionOK()) { main.classList.remove('is-entering'); void main.offsetWidth; main.classList.add('is-entering'); }   // a new screen rises in
     if (view === 'edit' && S.tab === 'teleport' && main.querySelector('[data-tpm-host]')) tpMount();   // the 3D map, moved into this drawing
-    w3dMount();                                  // the Wardrobe's 3D outfit view, moved into this drawing (or let go)
+    if (!EMBED) w3dMount();                      // (the v10 page draws its own 3D view)  the Wardrobe's 3D outfit view, moved into this drawing (or let go)
     gn3dMount();                                 // Weapon parts' gun in 3D, the same way
     b3dMount();                                  // Body sliders' approximate 3D preview (GitHub #465), the same way
     nw3Mount();                                  // the new Wardrobe (preview), moved into this drawing (or closed)
@@ -30994,6 +30996,7 @@
   }
   // onItsOwn: the prompt came up by itself (a new version); closing it then counts as Later
   function openUpdate(onItsOwn, from) {
+    if (EMBED) return;                              // the v10 page's own copy: Save Garage's updates aren't offered there
     if (updDlg) { updRender(); return; }
     if (!S.state?.update) return;
     updOnItsOwn = !!onItsOwn; S.updErr = null;
@@ -31983,7 +31986,78 @@
   // the bar, drawn; if drawing it fails, a plain bar that still saves and says what went wrong (1.52.0: an exception
   // here left the bar as it was, so a save's progress or its error never showed)
   function renderPending() {
+    if (EMBED) S.embedGroups = [];
     try { renderPendingBar(); } catch (e) { pendingFallback(e); }
+    if (EMBED) embedPost();
+  }
+  // what is waiting to be saved, for the v10 page's changes column (EMBED): by section, each change as the bar's Review
+  // list says it, and the bar's message (a refusal, a save's progress) as text
+  function embedPost() {
+    const st = S.state, s = slotOf(S.slot), d = s && S.drafts[s.file];
+    const busy = !!st && (running() || !!S.saving);
+    const msg = [...pendingEl.querySelectorAll('.job-line')].map(x => x.innerText.trim()).filter(Boolean).join('\n');
+    const kept = s?.draftKey && DK.offers[s.draftKey];
+    try {
+      parent.postMessage({sg: 'pending', keep: kept ? {key: s.draftKey, n: kept.count, at: kept.at} : null, file: s?.file || null, n: s && d ? editCount(d, s.file) : 0, dirty: !!s && dirty(s), modified: !!s?.modified,
+        busy, saving: !!S.saving, groups: S.embedGroups || [], msg: pendingEl.hidden ? '' : msg, money: d ? d.money : {}, ammo: d ? d.ammo : {}, tab: S.tab, view: S.manualView,
+        stacksOn: d?.stacksOn || {}, repairOn: d?.repairOn || {},
+        // consumables picks {who: {id: 'max' | count}} and the inventory rows Missing ammo's picks add, for the v10 Consumables page
+        // the Garage's plate and upgrade edits {key: text} and {key: [ids]}, for the v10 Customize page
+        garage: d?.garage ? {plates: Object.fromEntries(Object.values(d.garage.plates || {}).map(x => [x.key, x.to])), upgrades: d.garage.upgrades || {},
+          mods: d.garage.mods || {}, finish: d.garage.finish || {}} : {}, garageExp: s ? gaExpOn(s.file) : false,
+        cons: d ? ccEdit(d.consumables) : {}, ammoRows: s ? {lucia: missingAmmoRows(s.file, 'lucia'), jason: missingAmmoRows(s.file, 'jason')} : {}}, location.origin);
+    } catch { /* the v10 page is gone */ }
+  }
+  // v10: one line of the changes column taken out of the draft. A line can stand for several picks ("Items added: 5") or
+  // share one with another line, so the picks behind it are found by taking each out and reading the list again: first
+  // those that change this line only, else (picks that go together) the one that costs the fewest other lines.
+  // Nothing is drawn until the end; false, with the draft as it was, when the line isn't there or can't be taken out
+  function embedUndo(file, g, label, change) {
+    const key = (h, x) => JSON.stringify([h, x.label, x.change]), name = JSON.stringify([g, label]).slice(0, -1) + ',';
+    const read = () => { S.embedGroups = []; S.embedDry = true; try { renderPendingBar(); } finally { S.embedDry = false; } return S.embedGroups.flatMap(([h, l]) => l.map(x => key(h, x))); };
+    const minus = (a, b) => { const out = [...a]; for (const x of b) { const i = out.indexOf(x); if (i >= 0) out.splice(i, 1); } return out; };
+    const me = key(g, {label, change}), before = read(), kept = JSON.stringify(S.drafts[file]);
+    if (!before.includes(me)) return false;
+    const others = minus(before, [me]);
+    let best = null;
+    const take = (o, k) => { if (Array.isArray(o)) o.splice(k, 1); else delete o[k]; };
+    let cur = before;
+    // these picks taken out of o: done, taken (some of those the line counts), skip (the line isn't theirs) or split
+    const tryTake = (o, ks, path) => {
+      const was = Array.isArray(o) ? [...o] : {...o};
+      const back = () => { if (Array.isArray(o)) o.splice(0, o.length, ...was); else { for (const x of Object.keys(o)) delete o[x]; Object.assign(o, was); } };
+      for (const k of ks) take(o, k);
+      let now;
+      try { now = read(); } catch { back(); return 'split'; }
+      const lost = minus(before, now), added = minus(now, before), rest = minus(others, now);
+      if (!rest.length && lost.length && !added.length) return 'done';
+      const touched = minus(cur, now).some(x => x.startsWith(name));
+      if (!rest.length && touched && added.length === 1 && added[0].startsWith(name)) { cur = now; return 'taken'; }
+      if (ks.length === 1 && lost.includes(me) && !added.length && (!best || lost.length < best.n)) best = {n: lost.length, p: [...path, ks[0]]};
+      back();
+      return touched ? 'split' : 'skip';
+    };
+    // halves, not one by one: a draft can hold thousands of picks and each try reads the whole list again
+    const pick = (o, ks, path) => {
+      if (!ks.length) return false;
+      const r = tryTake(o, ks, path);
+      if (r !== 'split') return r === 'done';
+      if (ks.length > 1) { const half = ks.length >> 1; return pick(o, ks.slice(0, half), path) || pick(o, ks.slice(half), path); }
+      const v = o[ks[0]];
+      return !!v && typeof v === 'object' && walk(v, [...path, ks[0]]);
+    };
+    // the draft's own sections (and the garage's) stay, only what they hold goes
+    const walk = (o, path) => {
+      const keys = Array.isArray(o) ? [...o.keys()].reverse() : Object.keys(o);
+      const section = k => (!path.length || path.length === 1 && path[0] === 'garage') && o[k] && typeof o[k] === 'object';
+      return keys.filter(section).some(k => walk(o[k], [...path, k])) || pick(o, keys.filter(k => !section(k)), path);
+    };
+    const done = walk(S.drafts[file], []);
+    if (done) return true;
+    const d = S.drafts[file] = JSON.parse(kept);
+    if (!best) return false;
+    take(best.p.slice(0, -1).reduce((o, k) => o[k], d), best.p.at(-1));
+    return true;
   }
   function pendingFallback(e) {
     try { console.error('The bar', e); } catch { /* no console */ }
@@ -32128,6 +32202,12 @@
     const oeList = ['lucia', 'jason'].flatMap(k => Object.entries(d.outfitEditor?.[k]?.slots || {}).map(([sl, t]) =>
       ({label: `Outfit slot ${sl} ${t ? 'set' : 'emptied'} (${k === 'lucia' ? 'Lucia' : 'Jason'})`, value: '', newValue: t ? t.kits.length + ' garments' : 'empty'})));
     const list = [...Object.values(d.money), ...Object.values(d.ammo), ...mammoList, ...gunList, ...consList, ...itemList, ...outfitList, ...eqList, ...oeList, ...(gaCount(d.garage) ? gaReview(s.file) : []), ...Object.values(d.stats), ...worldList, ...Object.values(d.raw || {}), ...compList];
+    if (EMBED) S.embedGroups = [['Money', Object.values(d.money)], ['Guns and ammo', [...Object.values(d.ammo), ...mammoList, ...gunList]], ['Consumables', consList],
+      ['Wardrobe', [...itemList, ...outfitList, ...eqList, ...oeList]], ['Garage', gaCount(d.garage) ? gaReview(s.file) : []], ['Stats', Object.values(d.stats)],
+      ['World', worldList], ['Save data', Object.values(d.raw || {})], ['Completion', compList]].filter(([, l]) => l.length)
+      .map(([g, l]) => [g, l.map(c => ({label: T(c.label || 'Change'), change: c.plain != null ? T(String(c.plain)) : `${fmtChange(c.value)} → ${fmtChange(c.newValue)}`,
+        money: c.inv != null && d.money[`${c.inv}:${c.idx}`] === c ? `${c.inv}:${c.idx}` : null}))]);
+    if (S.embedDry) return;                        // embedUndo reads the list only
     // a PS5 save opened on its own goes straight to the PS5 from the bar (pull request #87); an encrypted one (a jailbroken
     // PS5's, encrypted again on the Edit step) and one from another platform (its destinations there) keep the Edit step
     const direct = !xboxUI() && st.localEdit && !st.encrypted && !otherPlatform(st.platform?.source);
@@ -34295,8 +34375,401 @@
   });
 
   // ------------------------------------------------------------ start
+  // ------------------------------------------------------------ inside the v10 page (ui/v10)
+  // ?embed=1: this page shown in the v10 page's frame. The v10 page has the menu, the steps and the changes column, so
+  // this page's own are hidden (v10/embed.css) and it is driven by messages from that page (same origin only): which
+  // section, save and character to show, Save, Discard, and the v10 Money page's edits, which join this page's draft so
+  // that every save still sends every edit. After each change it tells the v10 page what is waiting to be saved.
+  if (EMBED) {
+    document.documentElement.classList.add('sg-embed');
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'v10/embed.css'; document.head.append(css);
+    const want = {}, asked = new Set();
+    // the changes list names consumables and ammo from the save's detail: read here for a save whose classic sections
+    // haven't read it (the v10 page edits them on its own pages)
+    const embedDetail = file => {
+      if (!file || S.detail[file] || asked.has(file)) return;
+      asked.add(file);
+      api('/api/slot?file=' + encodeURIComponent(file)).then(r => { S.detail[file] ||= r; renderPending(); }).catch(() => asked.delete(file));
+    };
+    const apply = () => {
+      if (!S.state) { setTimeout(apply, 150); return; }
+      if (want.slot && slotOf(want.slot)) S.slot = want.slot;
+      embedDetail(S.slot);
+      if (want.who) { S.wd.who = want.who; S.pp3Who = want.who; document.documentElement.dataset.who = want.who; }
+      if (want.tab) findGo({tab: want.tab}); else { S.mainKey = ''; renderMain(); }
+      renderPending();
+    };
+    const q = new URLSearchParams(location.search);
+    for (const k of ['tab', 'who', 'slot']) if (q.get(k)) want[k] = q.get(k);
+    window.addEventListener('message', e => {
+      if (e.origin !== location.origin || e.source !== parent || !e.data?.sg) return;
+      const m = e.data, s = slotOf(S.slot);
+      if (m.sg === 'go') { for (const k of ['tab', 'who', 'slot']) if (m[k] !== undefined) want[k] = m[k]; apply(); }
+      // a search result of the v10 page: the place Find a feature opens
+      if (m.sg === 'find') { const fe = findIndex().find(x => x.t === m.title); if (fe?.go.tab) { want.tab = fe.go.tab; want.who = m.who || want.who; want.slot = m.slot || want.slot; apply(); findGo(fe.go); } }
+      // a car of the v10 Garage page: the Garage on that car's spot with its workshop open (spot), on Add a car (sub), or
+      // as it was
+      if (m.sg === 'garage-car' && slotOf(m.file)) {
+        want.tab = 'garage'; want.slot = m.file;
+        S.ga.sub = m.sub === 'add' ? 'add' : 'mine';
+        if (typeof m.spot === 'string') { S.ga.garageKey = ''; S.ga.mineQ = ''; S.ga.open[`${m.file}:${m.spot}`] = true; }
+        apply();
+        // the Garage draws again as its pictures and data arrive, which can move the page: keep the car at the top for 3 s,
+        // unless the user scrolls first
+        if (typeof m.spot === 'string') {
+          let n = 0, mine = true;
+          const stop = () => { mine = false; };
+          for (const ev of ['wheel', 'touchstart', 'keydown', 'pointerdown']) addEventListener(ev, stop, {once: true, passive: true});
+          const to = () => {
+            const el = mine && document.getElementById(gaSid(m.spot));
+            if (el && Math.abs(el.getBoundingClientRect().top) > 4) el.scrollIntoView({block: 'start'});
+            if (mine && ++n < 20) setTimeout(to, 150);
+          };
+          to();
+        }
+      }
+      // a car's plate and performance upgrades, as the v10 Customize page sets them: {file, key, plate: text | null (no
+      // edit), upgrades: [ids]} (and its parts, paint finish and Experimental: below); each checked as the workshop's own controls check it, the save's garage read if needed
+      if (m.sg === 'garage-edit' && slotOf(m.file) && /^[0-9a-f]{8}$/.test(String(m.key))) (async () => {
+        if (!S.garage[m.file]) {
+          try { S.garage[m.file] = await api('/api/garage?file=' + encodeURIComponent(m.file)); } catch (e) { S.garage[m.file] = {failed: e.code || 'request_failed'}; }
+          if (!S.garage[m.file].failed && !S.garage[m.file].problem) gaTidy(m.file);
+        }
+        const v = (S.garage[m.file]?.vehicles || []).find(x => x.key === m.key);
+        if (!v) return;
+        seedDraft(slotOf(m.file));
+        const g = gaDraft(m.file);
+        if ('plate' in m && v.plateEdit) {
+          const h = typeof m.plate === 'string' ? gaParseHalves(m.plate.toUpperCase()) : null, t = h && !h.error ? gaPlateText(h.l, h.r) : null;
+          if (m.plate === null || t === v.plate) delete g.plates[v.key]; else if (t) g.plates[v.key] = {key: v.key, from: v.plate || '', to: t};
+        }
+        if (Array.isArray(m.upgrades) && v.upgradeEdit) {
+          const ok = m.upgrades.filter(x => (v.upgrades?.canAdd || []).includes(x));
+          if (ok.length) g.upgrades[v.key] = [...new Set(ok)]; else delete g.upgrades[v.key];
+        }
+        // the v10 Studio: Experimental on or off (as the Garage's switch), parts {slot: part | null (none) | 'reset'}
+        // and the paint finish (item | null: the car's own), each only among what the engine lists for this car
+        if (typeof m.exp === 'boolean') { S.ga.exp = m.exp; try { localStorage.setItem(GA_EXP_KEY, m.exp ? '1' : '0'); } catch { /* private mode */ } }
+        if (m.mods && typeof m.mods === 'object' && v.modEdit) {
+          const slots = S.garage[m.file]?.mods?.models?.[v.model] || [], set = {...(g.mods[v.key] || {})};
+          // v10: a part of any car, in any slot the editor has, is the Mod shop's FORCE (garage.py MODS FORCE: the engine
+          // still refuses trackers); force is sent only while a pick needs it
+          const any = new Set((S.garage[m.file]?.mods?.slots || []).map(x => x.slot)), own = (sl, p) => sl && (p === null ? sl.nullable : (sl.options || []).includes(p));
+          for (const [slot, part] of Object.entries(m.mods)) {
+            const sl = slots.find(x => x.slot === slot), had = v.mods?.slots?.[slot]?.part ?? null;
+            if (!sl && !(m.force && any.has(slot)) && !(part === 'reset' && slot in set)) continue;   // a forced slot can always be put back
+            if (part === 'reset' || part === had) delete set[slot];
+            else if (own(sl, part) || m.force && (part === null || /^[0-9a-f]{8}$/.test(String(part)))) set[slot] = part;
+          }
+          if (Object.keys(set).length) g.mods[v.key] = set; else delete g.mods[v.key];
+          g.modsForce ||= {};
+          if (Object.entries(set).some(([slot, p]) => !own(slots.find(x => x.slot === slot), p))) g.modsForce[v.key] = true; else delete g.modsForce[v.key];
+        }
+        if ('finish' in m && v.paintFinish?.edit) {
+          const ok = (S.garage[m.file]?.paintFinishes?.items || []).some(x => x.item === m.finish);
+          if (!m.finish || m.finish === v.paintFinish.item) delete g.finish[v.key]; else if (ok) g.finish[v.key] = m.finish;
+        }
+        gaTidy(m.file);
+        try { dkFlush(false); } catch { /* kept with the next change */ }
+        if (s?.file === m.file) { S.mainKey = ''; renderMain(); }
+        renderPending(); renderCounts();
+      })();
+      if (m.sg === 'keep' && DK.offers[m.key]) { keepEl?.querySelector(`[data-act="${m.yes ? 'sv3-keep' : 'sv3-drop'}"][data-key="${CSS.escape(m.key)}"]`)?.click(); setTimeout(embedPost, 60); }
+      if (m.sg === 'save') pendingEl.querySelector('[data-act="save"]')?.click();
+      if (m.sg === 'discard') pendingEl.querySelector('[data-act="discard"]')?.click();
+      // one line of the v10 page's changes column, named as embedPost sent it
+      if (m.sg === 'undo' && s && m.file === s.file && S.drafts[s.file] && !running() && !S.saving) {
+        const ok = embedUndo(s.file, m.group, m.label, m.change);
+        if (ok && S.garage[s.file] && !S.garage[s.file].failed && !S.garage[s.file].problem) gaTidy(s.file);
+        if (ok) try { dkFlush(false); } catch { /* kept with the next change */ }
+        S.mainKey = ''; renderMain(); renderPending(); renderCounts();
+      }
+      if (m.sg === 'theme') document.documentElement.toggleAttribute('data-theme', false), m.light && document.documentElement.setAttribute('data-theme', 'light');
+      // one character's consumables picks, as the v10 page set them ({id: 'max' | count}; an id it leaves out is no pick)
+      if (m.sg === 'cons' && slotOf(m.file) && (m.who === 'lucia' || m.who === 'jason') && m.picks && typeof m.picks === 'object') {
+        seedDraft(slotOf(m.file));
+        const d = draftOf(m.file), c = S.detail[m.file]?.consumables?.characters?.find(x => x.key === m.who);
+        d.consumables ||= {};
+        const picks = Object.fromEntries(Object.entries(m.picks).filter(([, v]) => v === 'max' || (Number.isInteger(v) && v >= 0)));
+        consSet(d, c || {key: m.who, consumables: []}, picks);
+        try { dkFlush(false); } catch { /* kept with the next change */ }
+        // the changes list names each item from the save's detail, read here when no classic section has read it yet
+        embedDetail(m.file);
+        if (s?.file === m.file) { S.mainKey = ''; renderMain(); }
+        renderPending();
+      }
+      // money and ammo amounts ({inv, idx, value, newValue, label}, as onEdit keeps them)
+      if ((m.sg === 'money' || m.sg === 'ammo') && slotOf(m.file)) {
+        seedDraft(slotOf(m.file));
+        const d = draftOf(m.file), part = d[m.sg];
+        for (const c of m.edits || []) {
+          const k = `${c.inv}:${c.idx}`, e = {...part[k], ...c};
+          for (const f of ['stacks', 'repair']) if (e[f] !== true) delete e[f];     // Money's two options, sent each time
+          delete e.keep;          // keep: stuck money made spendable is saved even at the same amount, as Make it spendable does
+          if (e.newValue === e.value && !e.repair && c.keep !== true) delete part[k]; else part[k] = e;   // so is the BuckMe limit fix
+        }
+        // Money's switches (past the maximum, the BuckMe limit fix): {"inv:idx": true}, the whole set each time
+        if (m.sg === 'money') for (const f of ['stacksOn', 'repairOn']) if (m[f] && typeof m[f] === 'object')
+          d[f] = Object.fromEntries(Object.keys(m[f]).filter(k => /^\d+:\d+$/.test(k)).map(k => [k, true]));
+        try { dkFlush(false); } catch { /* kept with the next change */ }
+        if (s?.file === m.file) { S.mainKey = ''; renderMain(); }
+        renderPending();
+      }
+    });
+    // a section that shows Lucia and Jason side by side: each one's part is marked (data-who-col), so that embed.css
+    // shows only the character picked in the v10 page
+    const mark = () => {
+      const h = main.querySelector('#panel h2');            // the section's own title: the v10 page's header has it
+      if (h && !h.closest('details, .group')) h.dataset.embedDup = '';
+      for (const el of main.querySelectorAll('section[data-who], .pp3-char[data-who]')) el.dataset.whoCol = el.dataset.who;
+      for (const el of main.querySelectorAll('[aria-labelledby]')) {
+        const m = /(?:^|-)who-(lucia|jason)$/.exec(el.getAttribute('aria-labelledby').split(' ')[0]);
+        if (m && el.matches('section, .field, .consfield')) el.dataset.whoCol = m[1];
+      }
+    };
+    new MutationObserver(mark).observe(main, {childList: true, subtree: true});
+    // ---- the sections the v10 page draws itself (its Stats, World, Completion, Wardrobe...): this page stays on the same
+    // section, unseen, and keeps every rule of an edit. After each change it sends what the v10 page asked to see
+    // ('watch'): the picks (embedState) and named parts of the section as plain data (embedTree: texts, buttons, fields,
+    // never HTML). A control used there is pressed here ('do'), so each edit goes through this page's own handlers.
+    const watch = {parts: {}, sent: '', refs: new Map()};
+    const words = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const icon = el => /#i-([\w-]+)/.exec(el.querySelector(':scope > svg use, :scope > .icon use')?.getAttribute('href') || '')?.[1];
+    function embedTree(root) {
+      const CTL = 'button, input, select, textarea, a[href], details, img', BLOCK = 'p, div, ul, ol, li, table, section, h2, h3, h4, h5, h6, small, .help, .sub, .nm, .note, .risk, .tag, pre';
+      // a control's name that lasts over redraws: its own attributes, and which one of them it is
+      const ref = el => {
+        const k = el.tagName + [...el.attributes].filter(a => /^(id|name|data-|value$)/.test(a.name) && !(a.name === 'value' && el.type !== 'radio')).map(a => a.name + '=' + a.value).join('|');
+        let n = 0; while (watch.refs.has(k + '#' + n)) n++;
+        watch.refs.set(k + '#' + n, el);
+        return k + '#' + n;
+      };
+      const shown = el => { const c = el.cloneNode(true); for (const x of c.querySelectorAll('.vh, svg, input, select, .risk, .tag')) x.remove(); for (const x of c.querySelectorAll('.wd-val, small')) x.before(' '); return words(c); };
+      // each text of a control apart: its title, then what it says beside it
+      const texts = el => {
+        const c = el.cloneNode(true), bits = [];
+        for (const x of c.querySelectorAll('.vh, svg, .risk, .tag')) x.remove();
+        const leaf = n => { for (const x of n.childNodes) { if (x.nodeType === 3) { if (x.data.trim()) bits.push(x.data.replace(/\s+/g, ' ').trim()); } else leaf(x); } };
+        leaf(c); return bits;
+      };
+      const nameOf = el => el.getAttribute('aria-label') || (el.id && words(root.ownerDocument.querySelector(`label[for="${CSS.escape(el.id)}"]`) || el.ownerDocument.createElement('i')))
+        || (el.getAttribute('aria-labelledby') || '').split(' ').map(i => words(document.getElementById(i) || document.createElement('i'))).join(' ').trim() || '';
+      const toneOf = el => el.matches('.danger, .is-danger, .is-bad') ? 'danger' : el.matches('.warn, .caution, .is-caution, .is-warn') ? 'warn' : el.matches('.tested, .done-mark, .is-ok, .ok') ? 'ok' : undefined;
+      const imgs = el => [...el.querySelectorAll('img')].map(i => i.getAttribute('src')).filter(Boolean);
+      const walk = el => {
+        if (el.nodeType === 3) { const x = el.data.replace(/\s+/g, ' '); return x.trim() ? {k: 't', t: x.trim()} : null; }
+        if (el.nodeType !== 1 || el.hidden || el.matches('svg, canvas, script, style, template, kbd, .vh, [data-embed-dup], [data-embed-skip], .pp3-range-note, .pp3-char-who, .cl-promo')) return null;
+        if (el.getAttribute('aria-hidden') === 'true') { const i = imgs(el); return i.length ? {k: 'img', src: i[0]} : null; }
+        const tag = el.tagName;
+        if (tag === 'BUTTON' && /exp-goto$/.test(el.dataset.act || '')) return null;       // the v10 page has the switch itself
+        if (tag === 'BUTTON') return {k: 'btn', r: ref(el), t: texts(el)[0] || el.getAttribute('aria-label') || el.title, off: el.disabled || undefined, on: el.hasAttribute('aria-pressed') ? el.getAttribute('aria-pressed') === 'true' : undefined,
+          pri: el.matches('.primary') || undefined, i: icon(el), img: imgs(el)[0], sub: texts(el).slice(1).join(' · ') || undefined, tip: el.title || undefined};
+        if (tag === 'A') return {k: 'a', t: words(el), href: el.href};
+        if (tag === 'IMG') return {k: 'img', src: el.getAttribute('src')};
+        if (tag === 'LABEL') {
+          const inp = el.querySelector('input[type="checkbox"], input[type="radio"]');
+          if (inp) {
+            const c = [...el.querySelectorAll('.sub, small, .help')].filter(x => !x.closest('.vh')), main = el.cloneNode(true);
+            for (const x of main.querySelectorAll('.vh, svg, .sub, small, .help, .risk, .tag, .tags, input')) x.remove();
+            const sw = el.querySelector('[style*="--sw"]');
+            return {k: 'chk', r: ref(inp), t: words(main) || el.title || words(el), sub: c.map(words).filter(Boolean).join(' · ') || undefined, on: inp.checked, off: inp.disabled || undefined, radio: inp.type === 'radio' || undefined,
+              sw: sw ? sw.style.getPropertyValue('--sw').trim() : undefined, img: imgs(el)[0], tags: [...el.querySelectorAll('.risk, .tag, .tags > span')].map(words).filter(Boolean), tip: el.title || undefined};
+          }
+          if (el.htmlFor && document.getElementById(el.htmlFor)) return null;       // said by its field
+        }
+        if (tag === 'INPUT') {
+          if (el.type === 'checkbox' || el.type === 'radio') return {k: 'chk', r: ref(el), t: nameOf(el), on: el.checked, off: el.disabled || undefined, radio: el.type === 'radio' || undefined};
+          if (el.type === 'range' && el.dataset.pp3For) return null;                // the slider beside a number field
+          return {k: el.type === 'number' ? 'num' : el.type === 'range' ? 'range' : 'text', r: ref(el), t: nameOf(el), v: el.value, min: el.min || undefined, max: el.max || undefined, step: el.step || undefined,
+            off: el.disabled || undefined, ph: el.placeholder || undefined, bad: el.getAttribute('aria-invalid') === 'true' || undefined, find: el.type === 'search' || undefined, sl: el.id && main.querySelector(`[data-pp3-for="${CSS.escape(el.id)}"]`) ? true : undefined};
+        }
+        if (tag === 'TEXTAREA') return {k: 'text', long: true, r: ref(el), t: nameOf(el), v: el.value, off: el.disabled || undefined, ph: el.placeholder || undefined};
+        if (tag === 'SELECT') return {k: 'sel', r: ref(el), t: nameOf(el), v: el.value, off: el.disabled || undefined, opts: [...el.options].map(o => [o.value, words(o), o.disabled || undefined])};
+        if (tag === 'DETAILS') {
+          const h = el.querySelector(':scope > summary');
+          const bits = h ? texts(h) : [];
+          return {k: 'more', r: ref(el), t: bits[0] || '', sub: bits.slice(1).join(' · ') || undefined, tags: h ? [...h.querySelectorAll('.risk, .tag')].map(words).filter(Boolean) : [], open: el.open || undefined, c: el.open || el.dataset.keep === undefined && !el.querySelector('input, select') ? kids(el, h) : []};   // a big fold's inside is sent once it is open
+        }
+        if (el.matches('.risk, .tag, .tgrade, .exp-mark, .cp3-xp, .done-mark, .wd-tag, .gg3-word')) { const x = words(el); return x ? {k: 'tag', t: x, tone: toneOf(el)} : null; }
+        if (/^H[1-6]$/.test(tag)) { const x = shown(el); return x ? {k: 'h', lv: +tag[1], t: x} : null; }
+        const small = el.matches('.note, .help, .sub, small, .pp3-range-note, .was, .st3-hint') || undefined;
+        if (!el.querySelector(CTL) && !el.querySelector(BLOCK)) { const x = words(el); return x ? {k: 't', t: x, s: small, b: el.matches('b, strong, .name, .nm, dt') || undefined, tone: toneOf(el), call: el.matches('.callout') || undefined} : null; }
+        const c = kids(el);
+        if (!c.length) return null;
+        const kind = el.matches('.callout, .pp3-problem, .cp3-problem') ? 'call' : el.matches('.group, .pp3-field, .cp3-card, .cp3-exp, section.card') ? 'card' : tag === 'UL' || tag === 'OL' ? 'list' : tag === 'LI' ? 'item'
+          : el.matches('.row, .inputs, .world-acts, .cheat-acts, .stepper, .chips, [role="group"]') ? 'row' : el.matches('.field') ? 'field' : 'box';
+        if (c.length === 1 && !['call', 'card', 'item'].includes(kind)) return c[0];
+        return {k: kind, c, tone: toneOf(el), on: el.matches('.on, .is-on, .is-picked, .changed') || undefined};
+      };
+      const kids = (el, skip) => {
+        const out = [];
+        for (const n of el.childNodes) {
+          if (n === skip) continue;
+          const x = walk(n), last = out[out.length - 1];
+          if (!x) continue;
+          // the words of one sentence, in pieces (<b>, <span>), are one text
+          if (x.k === 't' && last?.k === 't' && !el.matches('ul, ol, dl') && (n.nodeType === 3 || /^(B|STRONG|SPAN|I|EM|CODE|BDI)$/.test(n.tagName)) && last.inl && !x.s === !last.s) last.t += ' ' + x.t;
+          else { if (x.k === 't' && (n.nodeType === 3 || /^(B|STRONG|SPAN|I|EM|CODE|BDI)$/.test(n.tagName))) x.inl = 1; out.push(x); }
+        }
+        return out;
+      };
+      return walk(root);
+    }
+    // the picks and answers a v10 page can't read from the engine, by section
+    function embedState() {
+      const s = slotOf(S.slot), f = s?.file;
+      if (!f) return {};
+      seedDraft(s);
+      const d = draftOf(f), plain = html => { const x = document.createElement('div'); x.innerHTML = html; for (const y of x.querySelectorAll('svg, .vh')) y.remove(); return words(x); };
+      if (S.tab === 'stats') return {stats: d.stats, max: (S.detail[f]?.featured || []).filter(x => x.max != null).map(x => [x.id, x.max, maxText(x)]), raise: boostPlan(f).filter(x => x.e.value < x.f.max && d.stats[`${x.e.group}:${x.e.row}`]?.newValue !== x.f.max).length};
+      if (S.tab === 'all' && S.stats[f] && !S.stats[f].failed) {
+        const l = filteredStats(f);
+        return {stats: d.stats, find: S.find, n: l.length, of: statIndex(f).length, rows: l.slice(0, S.find.limit).map(x => ({k: `${x.g}:${x.r}`, g: x.g, r: x.r, b: x.b, q: x.q, o: x.o, v: x.v, type: x.type, name: x.game || x.name, raw: x.name, owner: x.owner,
+          locked: x.locked, max: capOf(x), means: x.means?.text, id: `#${x.b}${x.q ? ` / #${x.q}` : ''}`}))};
+      }
+      if (S.tab === 'data') return {raw: d.raw};
+      if (S.tab === 'world') return {world: d.world};
+      if (S.tab === 'teleport') { const st = tpx(f); return {teleport: d.world.teleport || null, level: tpLevel(st), map: S.tpMapFailed || S.tpData?.failed ? 'failed' : S.tpMap ? 'ok' : ''}; }
+      if (S.tab === 'trophies' && S.trophies[f]?.trophies) return {
+        picked: S.trophies[f].trophies.filter(t => t.settable && trophyPicked(f, t)).map(t => t.id), ready: S.trophies[f].trophies.filter(t => t.settable && trophyReady(f, t)).map(t => t.id),
+        why: Object.fromEntries(TROPHY_REASON_ORDER.map(k => [k, [T(TROPHY_REASON[k]), T(TROPHY_FIX[k] || '')]])), awards: !!d.completion.awards};
+      if (S.tab === 'completion' && S.comp[f]?.checklist?.lines) {
+        const P = S.preview[f] || {}, C = S.comp[f], after = P.data?.ok && !P.busy ? P.data : null;
+        return {stats: d.stats, exp: compExpOn(f), busy: !!P.busy, after: after ? after.overall.computed : null, failed: P.data && !P.data.ok && !P.busy, picks: C.checklist.lines.filter(l => linePicked(f, l.key)).length,
+          cats: CP3_CATS.map(([key, title, blurb]) => ({key, title, blurb, open: C.checklist.lines.filter(l => cp3Cat(l) === key && cp3Safe(f, l) && !linePicked(f, l.key)).length,
+            lines: C.checklist.lines.filter(l => cp3Cat(l) === key).map(l => ({key: l.key, name: sentence(l.label), value: l.value, of: l.of, pct: l.percent ?? 0, weight: l.weight, full: lineFull(l), picked: linePicked(f, l.key), exp: EXP_LINES.has(l.key),
+              held: LINE_PICK[l.key] && !lineFull(l) && lineReady(f, l.key) && lineHeld(f, l.key) ? plain(heldProblem(f, l.key)) : '', raise: LINE_PICK[l.key]?.[0] === 'act' && canRaise((C.activities2?.lines || []).find(x => x.key === LINE_PICK[l.key][1])), can: !!LINE_PICK[l.key] && lineReady(f, l.key) && !lineHeld(f, l.key), again: !!C.again?.[l.key], why: LINE_PICK[l.key] ? '' : T(LINE_WHY[l.key] || 'Not possible from the save yet.'), bad: l.itemsAgree === false,
+              after: after ? after.lines.find(x => x.key === l.key)?.percent ?? null : null}))}))};
+      }
+      if (S.tab === 'fix') return {fixes: FIXES.map(([t, line, go], i) => ({i, t: T(t), line: T(line), net: fixGroup(go) === 'net', tab: go.tab || '', wd: go.wd || '', help: go.help ? embedHelp(go.help) : null}))};
+      if (S.tab === 'wardrobe') return {sub: S.wd.sub, exp: wdExp(), dress: S.wd.sub === 'editor' ? embedDress(s) : null};
+      if (S.tab === 'missions') return {base: MS.artBase, art: MS.art, pics: MS.pics};
+      const who = S.wd.who === 'jason' ? 'jason' : 'lucia';
+      if (S.tab === 'body') {
+        let g = '';
+        return {exp: wdExp(), b3d: !!S.wd.body3d, sliders: [...main.querySelectorAll('.cl-sl-list > *')].flatMap(x => {
+          if (x.matches('.cl-sl-g')) { g = words(x); return []; }
+          const i = x.querySelector('input[type="range"]');
+          const def = (S.items[f]?.charLooks?.sliders || []).find(y => y.id === i.dataset.clSlider);
+          return i ? [{id: i.dataset.clSlider, name: def?.name, nums: def?.opts.map(o => o[0]), unset: i.dataset.b3dUnset !== undefined, g, t: words(x.querySelector('label')), help: words(x.querySelector('.cl-sl-d') || document.createElement('i')), v: +i.value, max: +i.max, off: i.disabled, out: words(x.querySelector('output')), note: words(x.querySelector('.cl-sl-n')),
+            on: x.matches('.is-on'), can: !x.querySelector('.cl-sl-x')?.disabled, amts: (S.items[f]?.charLooks?.sliders || []).find(y => y.id === i.dataset.clSlider)?.opts.map(o => clAmt(o[0])) || []}] : [];
+        })};
+      }
+      if (S.tab === 'npcswap' && S.items[f]?.charLooks?.characters) {
+        const R = S.items[f].charLooks, pick = clEdit(d.charLooks)[who] || null, now = clNowOf(s, R, who)?.now;
+        return {exp: wdExp(), pick: pick?.preset || null, restore: !!pick?.restore, now, looks: (R.presets?.[who] || []).filter(p => p.id !== 'own').map(p => ({id: p.id, name: p.name, g: nsGroup(p), st: clStatus(p), face: npcfUrl(p.model) || '', from: T(plain(nsFrom(p, who))),
+          note: clNote(p) ? T(clNote(p)) : '', miss: p.coverage?.parts && !p.coverage.full ? ['face', 'hair', 'body'].filter(k => p.coverage.parts[k] !== 'full').map(k => T(CL_COV_MISS[k][p.coverage.parts[k]] || CL_COV_MISS[k].none)) : []}))};
+      }
+      return {};
+    }
+    // the Outfit editor as plain data: the outfit slots, what is worn and the clothes to try on, as it drew them
+    // (w3eSlots, w3eWearing, w3ePicker: the categories, search, colours and refusals stay that editor's)
+    function embedDress(s) {
+      const who = S.wd.who === 'jason' ? 'jason' : 'lucia', c = OE.data[s.file] && !OE.data[s.file].loading ? oeChar(s.file, who) : null;
+      if (!c || c.problem) return null;
+      const say = (el, q) => { const x = el.querySelector(q); return x ? words(x) : ''; }, pic = el => el.querySelector('img')?.src || '';
+      const P = main.querySelector('.w3e-picker'), all = (el, q) => el ? [...el.querySelectorAll(q)] : [], more = P?.querySelector('[data-act="w3e-more"]');
+      return {sel: OE.sel[s.file]?.[who] || 'current', slots: nw3Host().outfitSlots(who), undo: (OE.hist[s.file] || []).length, q: W3E.q, fav: W3E.fav,
+        copy: !!main.querySelector('[data-act="oe-from-current"]:not(:disabled)'),
+        worn: all(main, '.w3e-wearing .w3e-wear:not(.is-gone)').map(x => ({id: x.dataset.w3dRow, name: say(x, '.w3e-lnm > span'), sub: say(x, '.w3e-lsub'), pic: pic(x), off: x.matches('.is-off'), warn: x.matches('.is-warn'),
+          isNew: !!x.querySelector('.wd3-new'), rm: !!x.querySelector('[data-act="oe-remove"]')})),
+        cats: all(P, '.w3e-catb').map(x => ({k: x.dataset.k, t: say(x, 'span'), n: say(x, '.w3e-n'), on: x.matches('.is-on'), pic: pic(x), i: icon(x)})),
+        subs: all(P, '.w3e-subs .w3e-chip').map(x => ({k: x.dataset.k, t: say(x, 'span'), n: say(x, '.w3e-n'), on: x.matches('.is-on')})),
+        count: P ? say(P, '.w3e-count') : '', more: more ? words(more) : '', empty: P ? say(P, '.w3e-empty p') : '',
+        tiles: all(P, '.w3e-tile[data-key]').map(x => { const b = x.querySelector('button.w3e-tpic'), f = x.querySelector('.w3e-fav'); return {key: x.dataset.key, id: b?.dataset.id || '', act: b?.dataset.act || '', off: !b || b.disabled, on: x.matches('.is-worn'),
+          warn: x.matches('.is-warn') ? say(x, '.w3e-st') : '', name: say(x, '.w3e-tnm'), cur: say(x, '.gg3-cur'), sub: say(x, '.w3e-tsub'), pic: pic(x), fav: f ? f.matches('.is-on') : null, tags: all(x, '.gg3-word').map(words),
+          sw: all(x, 'button.w3e-sw[data-id]').map(y => ({id: y.dataset.id, act: y.dataset.act, c: y.style.getPropertyValue('--sw').trim(), t: y.dataset.gg3Name || y.title, on: y.matches('.is-on'), cur: y.matches('.is-cur'), x: y.matches('.is-x')})),
+          all: !!x.querySelector('[data-act="w3e-colours"]')}; })};
+    }
+    // what the v10 page's own 3D view (ui/wardrobe/viewer.js) asks of the page: the 3D files' list, the quality, the looks
+    window.sgHost = nw3Host;
+    // a Help answer as plain data
+    function embedHelp([sec, id]) {
+      const a = HELP.find(x => x[0] === sec)?.[4].find(x => x[0] === id);
+      if (!a) return null;
+      const box = document.createElement('div'); box.innerHTML = a[2];
+      const say = n => { for (const x of n.childNodes) if (x.nodeType === 3) x.data = T(x.data.trim()) || x.data; else say(x); };
+      say(box);
+      return {t: T(a[1]), c: embedTree(box)};
+    }
+    const embedSend = () => {
+      if (!S.state || !want.live) return;
+      const parts = {}; watch.refs = new Map();
+      for (const [k, sel] of Object.entries(watch.parts)) { const els = [...main.querySelectorAll(sel)]; parts[k] = els.map(x => { try { return embedTree(x); } catch { return null; } }).filter(Boolean); }
+      let state = {};
+      try { state = embedState(); } catch (e) { console.warn('v10', e); }
+      const m = {sg: 'view', tab: S.tab, file: S.slot, who: want.who, loading: !!main.querySelector('#panel > .loading, #panel .skel'), parts, state}, text = JSON.stringify(m);
+      if (text === watch.sent) return;
+      watch.sent = text;
+      parent.postMessage(m, location.origin);
+    };
+    // a dialog opened from a control pressed in the v10 page: that page shows this frame over itself until it closes
+    let modalOn = false;
+    new MutationObserver(() => {
+      const on = !!document.querySelector('dialog[open]');
+      if (on === modalOn) return;
+      modalOn = on; document.documentElement.classList.toggle('sg-modal', on);
+      parent.postMessage({sg: 'modal', on}, location.origin);
+    }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['open']});
+    let due = 0;
+    const embedSoon = () => { clearTimeout(due); due = setTimeout(embedSend, 40); };
+    new MutationObserver(() => { if (want.live && toastEl.classList.contains('show')) { const c = toastEl.cloneNode(true); for (const x of c.querySelectorAll('button, svg, details')) x.remove(); parent.postMessage({sg: 'toast', t: words(c)}, location.origin); } })
+      .observe(toastEl, {childList: true});
+    const settle = () => { try { dkFlush(false); } catch { /* kept with the next change */ } S.mainKey = ''; renderMain(); renderPending(); renderCounts(); embedSoon(); };
+    window.addEventListener('message', async e => {
+      if (e.origin !== location.origin || e.source !== parent || !e.data?.sg) return;
+      const m = e.data, s = slotOf(S.slot);
+      if (m.sg === 'watch') {
+        want.live = !!m.live; watch.parts = m.parts || {}; watch.sent = '';
+        document.documentElement.dataset.only = m.only || '';
+        embedSoon();
+        return;
+      }
+      if (!s || !['do', 'act', 'stat', 'raw', 'find-stats'].includes(m.sg) || m.file !== s.file) return;
+      seedDraft(s);
+      if (m.sg === 'do') {
+        let el = m.sel ? main.querySelector(m.sel) : watch.refs.get(m.r);
+        if (!m.sel && !el?.isConnected) { embedSend(); el = watch.refs.get(m.r); }
+        if (!el || el.disabled) return;
+        if (el.tagName === 'DETAILS') el.open = !!m.v;
+        else if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== !!m.v) el.click(); }
+        else if ('v' in m) {
+          el.value = String(m.v);
+          el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
+        } else el.click();
+        embedSoon();
+      }
+      // a button of this page that isn't drawn now, by its own data-* names
+      if (m.sg === 'act' && m.data?.act) {
+        const b = document.createElement('button'); b.type = 'button'; b.hidden = true; b.dataset.embedSkip = '';
+        for (const [k, v] of Object.entries(m.data)) b.dataset[k] = String(v);
+        ($('#panel') || main).append(b); b.click(); b.remove();
+        embedSoon();
+      }
+      if (m.sg === 'stat') {
+        for (const x of m.edits || []) { const k = `${x.group}:${x.row}`; if (x.newValue === x.value) delete draftOf(s.file).stats[k]; else draftOf(s.file).stats[k] = x; }
+        settle();
+      }
+      if (m.sg === 'raw') {
+        const k = rawKey(m.section, m.path), same = typeof m.newValue === 'boolean' ? String(m.newValue) === m.value : Number(m.value) === m.newValue;
+        if (same) delete draftOf(s.file).raw[k]; else draftOf(s.file).raw[k] = {section: m.section, path: m.path, value: m.value, newValue: m.newValue, label: m.label};
+        settle();
+      }
+      if (m.sg === 'find-stats') { Object.assign(S.find, m.find); embedSoon(); }
+    });
+    new MutationObserver(embedSoon).observe(main, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-pressed', 'disabled', 'open', 'class']});
+    // edits that redraw only the changes list (a number typed) reach the v10 page with it
+    new MutationObserver(() => embedPost()).observe(main.parentNode, {childList: true});       // the kept-draft banner came: the v10 page asks it
+    new MutationObserver(embedSoon).observe(pendingEl, {childList: true, subtree: true, characterData: true});
+    apply();
+  }
   const openHash = () => {
     if (location.hash === '#usage') { S.manualView = 'usage'; S.mainKey = ''; renderMain(); renderStatus?.(); return; }
+    // a search result of the v10 page (ui/v10, #find=<entry's English title>): the same place Find a feature opens, once
+    // the engine's state is in
+    const f = /^#find=(.+)$/.exec(location.hash), fe = f && findIndex().find(e => e.t === decodeURIComponent(f[1]));
+    if (f) history.replaceState(null, '', location.pathname + location.search);
+    if (fe) { const go = () => S.state ? findGo(fe.go) : setTimeout(go, 150); go(); return; }
     // a shared look's link (#wdx=SG2-L-... or SG2-J-..., SG1- before 1.57.0, ui/wardrobe/share.js LINK_PREFIX): the new
     // Wardrobe, on for this visit (the switch isn't stored), on the code's character; its Share module reads the link
     // and puts the look on
